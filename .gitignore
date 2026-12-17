@@ -1,0 +1,12 @@
+.project
+.pydevproject
+.idea
+*.pyc
+*.egg-info/
+*dist/
+*.swp
+*build/
+.coverage
+.env
+__pycache__/
+htmlcov/
