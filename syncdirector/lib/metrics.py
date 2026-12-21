@@ -1,11 +1,11 @@
 from flask import Flask
 from prometheus_client import Counter, Gauge, Histogram, generate_latest, start_http_server
 
-from rsyncdirector.lib.logging import Logger
-from rsyncdirector.lib.utils import Utils
+from syncdirector.lib.logging import Logger
+from syncdirector.lib.utils import Utils
 
 NAME = "metrics"
-PREFIX = "rsyncdirector"
+PREFIX = "syncdirector"
 
 RUNS_COMPLETED = Counter(
     f"{PREFIX}_runs_completed", "Number of runs completed", labelnames=["rsync_id"]

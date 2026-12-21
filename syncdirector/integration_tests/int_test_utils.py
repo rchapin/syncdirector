@@ -17,10 +17,10 @@ import yaml
 from dataclass_wizard import JSONWizard
 from fabric import Connection
 
-from rsyncdirector.lib.config import JobType
-from rsyncdirector.lib.envvars import EnvVars
-from rsyncdirector.lib.logging import Logger
-from rsyncdirector.lib.utils import Utils
+from syncdirector.lib.config import JobType
+from syncdirector.lib.envvars import EnvVars
+from syncdirector.lib.logging import Logger
+from syncdirector.lib.utils import Utils
 
 
 class ContainerType(Enum):
@@ -124,7 +124,7 @@ class AppConfigs(JSONWizard):
 
 
 TEST_CONF_NAMED_TUPLE = "TestConfigs"
-ENV_VAR_PREFIX = "RSYNCDIRECTORINTTEST"
+ENV_VAR_PREFIX = "SYNCDIRECTORINTTEST"
 WAIT_FOR_DOCKER_SSH_SLEEP_TIME = 1
 WAIT_FOR_DOCKER_SHUTDOWN_TIME = 2
 RSYNC_ID_DEFAULT = "test_rsync"

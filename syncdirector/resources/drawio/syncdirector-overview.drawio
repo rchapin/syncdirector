@@ -40,10 +40,10 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="duJ8XisY2NvJt75ONOaO-19" value="backupmanager&lt;br style=&quot;font-size: 10px;&quot;&gt;instance-1" style="shape=image;html=1;verticalAlign=top;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;imageAspect=0;aspect=fixed;image=https://cdn0.iconfinder.com/data/icons/super-mono-sticker/icons/gears_sticker.png;labelPosition=center;align=center;fontSize=10;" vertex="1" parent="1">
+        <mxCell id="duJ8XisY2NvJt75ONOaO-19" value="syncdirector&lt;br style=&quot;font-size: 10px;&quot;&gt;instance-1" style="shape=image;html=1;verticalAlign=top;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;imageAspect=0;aspect=fixed;image=https://cdn0.iconfinder.com/data/icons/super-mono-sticker/icons/gears_sticker.png;labelPosition=center;align=center;fontSize=10;" vertex="1" parent="1">
           <mxGeometry x="60" y="50" width="64" height="64" as="geometry" />
         </mxCell>
-        <mxCell id="duJ8XisY2NvJt75ONOaO-22" value="backupmanager&lt;br style=&quot;font-size: 10px&quot;&gt;instance-2" style="shape=image;html=1;verticalAlign=top;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;imageAspect=0;aspect=fixed;image=https://cdn0.iconfinder.com/data/icons/super-mono-sticker/icons/gears_sticker.png;labelPosition=center;align=center;fontSize=10;" vertex="1" parent="1">
+        <mxCell id="duJ8XisY2NvJt75ONOaO-22" value="syncdirector&lt;br style=&quot;font-size: 10px&quot;&gt;instance-2" style="shape=image;html=1;verticalAlign=top;verticalLabelPosition=bottom;labelBackgroundColor=#ffffff;imageAspect=0;aspect=fixed;image=https://cdn0.iconfinder.com/data/icons/super-mono-sticker/icons/gears_sticker.png;labelPosition=center;align=center;fontSize=10;" vertex="1" parent="1">
           <mxGeometry x="138.5" y="203" width="64" height="64" as="geometry" />
         </mxCell>
         <mxCell id="duJ8XisY2NvJt75ONOaO-25" value="" style="edgeStyle=elbowEdgeStyle;elbow=vertical;endArrow=classic;html=1;fontSize=10;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.533;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="duJ8XisY2NvJt75ONOaO-19" target="duJ8XisY2NvJt75ONOaO-3">

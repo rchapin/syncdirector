@@ -13,10 +13,10 @@ from typing import Callable, Tuple
 import psutil
 from fabric import Connection
 
-from rsyncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
-from rsyncdirector.integration_tests.it_base import ITBase
-from rsyncdirector.lib import logging
-from rsyncdirector.lib.pidfile import PidFile, PidFileLocal, PidFileRemote
+from syncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
+from syncdirector.integration_tests.it_base import ITBase
+from syncdirector.lib import logging
+from syncdirector.lib.pidfile import PidFile, PidFileLocal, PidFileRemote
 
 FILE_NAME = "pid_file.txt"
 PID = 647

@@ -11,7 +11,7 @@ from typing import Tuple
 
 import requests
 
-from rsyncdirector.lib.logging import Logger
+from syncdirector.lib.logging import Logger
 
 
 class Utils(object):

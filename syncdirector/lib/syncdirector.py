@@ -21,13 +21,13 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fabric import Connection
 
-import rsyncdirector.lib.config as cfg
-import rsyncdirector.lib.metrics as metrics
-from rsyncdirector.lib.command import Command
-from rsyncdirector.lib.enums import RunResult
-from rsyncdirector.lib.logging import Logger
-from rsyncdirector.lib.pidfile import PidFileLocal, PidFileRemote
-from rsyncdirector.lib.rsync import Rsync
+import syncdirector.lib.config as cfg
+import syncdirector.lib.metrics as metrics
+from syncdirector.lib.command import Command
+from syncdirector.lib.enums import RunResult
+from syncdirector.lib.logging import Logger
+from syncdirector.lib.pidfile import PidFileLocal, PidFileRemote
+from syncdirector.lib.rsync import Rsync
 
 
 class LockFileAction(Enum):
@@ -35,7 +35,7 @@ class LockFileAction(Enum):
     WRITE = "write"
 
 
-class RsyncDirector(Thread):
+class SyncDirector(Thread):
 
     JOB_ID_RUNONCE = "runonce"
 
@@ -45,7 +45,7 @@ class RsyncDirector(Thread):
     METRICS_DEFAULT_STARTUP_RETRY_WAIT_SECONDS = float(2)
     METRICS_DEFAULT_STARTUP_NUM_RETRIES = 3
 
-    PID_FILE_DIR_DEFAULT = "/etc/rsyncdirector"
+    PID_FILE_DIR_DEFAULT = "/etc/syncdirector"
 
     SUB_PROCESS_JOIN_SECONDS = float(5)
 
@@ -56,7 +56,7 @@ class RsyncDirector(Thread):
         self.metrics = None
         self.pid_file = None
         self.scheduled_job_running = False
-        self.version = RsyncDirector.__get_app_version()
+        self.version = SyncDirector.__get_app_version()
 
         """
         The shutdown_flag is a threading event object that indicates whether the thread should be
@@ -89,11 +89,11 @@ class RsyncDirector(Thread):
         self.logger = logger.bind(rsync_id=self.rsync_id, version=self.version)
 
         self.pid = os.getpid()
-        pid_filename = RsyncDirector.__get_pid_file_name(self.rsync_id)
+        pid_filename = SyncDirector.__get_pid_file_name(self.rsync_id)
         pid_file_dir = (
             self.configs["pid_file_dir"]
             if "pid_file_dir" in self.configs
-            else RsyncDirector.PID_FILE_DIR_DEFAULT
+            else SyncDirector.PID_FILE_DIR_DEFAULT
         )
         pid_path = os.path.join(pid_file_dir, pid_filename)
         self.pid_file = PidFileLocal(logger=self.logger, pid=self.pid, path=pid_path)
@@ -143,9 +143,9 @@ class RsyncDirector(Thread):
 
                 match blocks_on_type:
                     case cfg.BlocksOnType.LOCAL:
-                        blocked = RsyncDirector.__is_blocked_local(block, logger)
+                        blocked = SyncDirector.__is_blocked_local(block, logger)
                     case cfg.BlocksOnType.REMOTE:
-                        blocked = RsyncDirector.__is_blocked_remote(
+                        blocked = SyncDirector.__is_blocked_remote(
                             self.rsync_id, job_id, block, logger
                         )
                     case _:
@@ -192,7 +192,7 @@ class RsyncDirector(Thread):
             self.logger.info("scheduler event: EVENT_JOB_ADDED")
             list_jobs()
 
-        if event.code == events.EVENT_JOB_EXECUTED and event.job_id == RsyncDirector.JOB_ID_RUNONCE:
+        if event.code == events.EVENT_JOB_EXECUTED and event.job_id == SyncDirector.JOB_ID_RUNONCE:
             self.logger.info("runonce job finished")
             list_jobs()
 
@@ -258,7 +258,7 @@ class RsyncDirector(Thread):
 
     @staticmethod
     def __get_pid_file_name(id: str) -> str:
-        return f"rsyncdirector-{id}.pid"
+        return f"syncdirector-{id}.pid"
 
     def __get_process_command(
         self, logger: Logger, action: Dict
@@ -266,7 +266,7 @@ class RsyncDirector(Thread):
         result_queue = multiprocessing.Queue()
         args = action["args"] if "args" in action else None
         process = multiprocessing.Process(
-            target=RsyncDirector.__exec_process_command,
+            target=SyncDirector.__exec_process_command,
             args=(
                 logger,
                 result_queue,
@@ -286,7 +286,7 @@ class RsyncDirector(Thread):
             "opts": action["opts"],
         }
         process = multiprocessing.Process(
-            target=RsyncDirector.__exec_process_rsync,
+            target=SyncDirector.__exec_process_rsync,
             args=(
                 logger,
                 result_queue,
@@ -300,7 +300,7 @@ class RsyncDirector(Thread):
     def __get_app_version() -> str:
         retval = "unknown"
         try:
-            retval = version("rsyncdirector")
+            retval = version("syncdirector")
         except PackageNotFoundError:
             # If we cannot glean the version we will simply continue "unknown".
             pass
@@ -340,7 +340,7 @@ class RsyncDirector(Thread):
         retval = False
         conn = None
         try:
-            conn = RsyncDirector.__get_connection(blocks_on_conf)
+            conn = SyncDirector.__get_connection(blocks_on_conf)
             path = blocks_on_conf["path"]
 
             # Does the block file exist?
@@ -392,7 +392,7 @@ class RsyncDirector(Thread):
                     case cfg.LockFileType.LOCAL:
                         pid_file = PidFileLocal(logger=logger, pid=self.pid, path=file_path)
                     case cfg.LockFileType.REMOTE:
-                        conn = RsyncDirector.__get_connection(lock_file)
+                        conn = SyncDirector.__get_connection(lock_file)
                         pid_file = PidFileRemote(
                             logger=logger, pid=self.pid, path=file_path, conn=conn
                         )
@@ -567,11 +567,11 @@ class RsyncDirector(Thread):
         )
 
     def __start_metrics(self) -> None:
-        addr = RsyncDirector.METRICS_DEFAULT_ADDR
-        port = RsyncDirector.METRICS_DEFAULT_PORT
-        startup_timeout_seconds = RsyncDirector.METRICS_DEFAULT_STARTUP_TIMEOUT_SECONDS
-        startup_retry_wait_seconds = RsyncDirector.METRICS_DEFAULT_STARTUP_RETRY_WAIT_SECONDS
-        startup_num_retries = RsyncDirector.METRICS_DEFAULT_STARTUP_NUM_RETRIES
+        addr = SyncDirector.METRICS_DEFAULT_ADDR
+        port = SyncDirector.METRICS_DEFAULT_PORT
+        startup_timeout_seconds = SyncDirector.METRICS_DEFAULT_STARTUP_TIMEOUT_SECONDS
+        startup_retry_wait_seconds = SyncDirector.METRICS_DEFAULT_STARTUP_RETRY_WAIT_SECONDS
+        startup_num_retries = SyncDirector.METRICS_DEFAULT_STARTUP_NUM_RETRIES
         if "metrics" in self.configs:
             metrics_configs = self.configs["metrics"]
             if "addr" in metrics_configs:
@@ -618,7 +618,7 @@ class RsyncDirector(Thread):
                 if self.process.is_alive():
                     self.logger.info("killing rsync process", process=self.process)
                     self.process.kill()
-                    self.process.join(RsyncDirector.SUB_PROCESS_JOIN_SECONDS)
+                    self.process.join(SyncDirector.SUB_PROCESS_JOIN_SECONDS)
             except Exception as e:
                 self.logger.warning("terminating process", exception=e)
 
@@ -631,13 +631,13 @@ class RsyncDirector(Thread):
             except Exception as e:
                 self.logger.info("Caught exception shutting down the scheduler", exception=e)
 
-        self.logger.info("RsyncDirector exiting run")
+        self.logger.info("SyncDirector exiting run")
 
     def schedule_runonce_job(self):
         if not self.scheduled_job_running:
             self.logger.info("Scheduling a runonce job")
             self.scheduler.add_job(
-                max_instances=1, id=RsyncDirector.JOB_ID_RUNONCE, func=self.__exec_job
+                max_instances=1, id=SyncDirector.JOB_ID_RUNONCE, func=self.__exec_job
             )
 
     def shutdown(self):

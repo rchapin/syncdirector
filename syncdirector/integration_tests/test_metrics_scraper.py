@@ -7,8 +7,8 @@
 import unittest
 from dataclasses import dataclass
 
-from rsyncdirector.integration_tests.metrics_scraper import MetricsScraper
-from rsyncdirector.lib import logging
+from syncdirector.integration_tests.metrics_scraper import MetricsScraper
+from syncdirector.lib import logging
 
 INPUT = """
 # HELP python_gc_objects_collected_total Objects collected during gc

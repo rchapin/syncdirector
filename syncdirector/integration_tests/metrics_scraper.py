@@ -14,7 +14,7 @@ from typing import List, Optional, Tuple
 
 import requests
 
-from rsyncdirector.lib.logging import Logger
+from syncdirector.lib.logging import Logger
 
 
 @dataclass

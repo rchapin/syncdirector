@@ -7,7 +7,7 @@
 # All rights reserved.
 
 ###############################################################################
-# Wrapper script for setting up and running rsyncdirector tests
+# Wrapper script for setting up and running syncdirector tests
 #
 # name:     run-tests.sh
 # author:   Ryan Chapin
@@ -49,43 +49,43 @@ function export_env_vars {
   # Sane defaults.  Can be overriden by first specifying the variable you want to
   # change as an environmental variable in the calling shell.
 
-  export RSYNCDIRECTORINTTEST_PYTHON=${RSYNCDIRECTORINTTEST_PYTHON:-$(which python3.13)}
+  export SYNCDIRECTORINTTEST_PYTHON=${SYNCDIRECTORINTTEST_PYTHON:-$(which python3.13)}
 
-  export RSYNCDIRECTORINTTEST_TEST_HOST=${RSYNCDIRECTORINTTEST_TEST_HOST:-localhost}
+  export SYNCDIRECTORINTTEST_TEST_HOST=${SYNCDIRECTORINTTEST_TEST_HOST:-localhost}
 
   # Parent directory for all of the integration test files and directories
-  export RSYNCDIRECTORINTTEST_PARENT_DIR=${RSYNCDIRECTORINTTEST_PARENT_DIR:-/var/tmp/rsyncdirector-integration-test}
-  export RSYNCDIRECTORINTTEST_CONFIG_DIR=${RSYNCDIRECTORINTTEST_CONFIG_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/config}
-  export RSYNCDIRECTORINTTEST_CONFIG_FILE=${RSYNCDIRECTORINTTEST_CONFIG_FILE:-rsyncdirector.yaml}
-  export RSYNCDIRECTORINTTEST_LOCK_DIR=${RSYNCDIRECTORINTTEST_LOCK_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/lock}
-  export RSYNCDIRECTORINTTEST_BLOCK_DIR=${RSYNCDIRECTORINTTEST_BLOCK_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/block}
-  export RSYNCDIRECTORINTTEST_PID_DIR=${RSYNCDIRECTORINTTEST_PID_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/pid}
-  export RSYNCDIRECTORINTTEST_TEST_DATA_DIR=${RSYNCDIRECTORINTTEST_TEST_DATA_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/test_data}
-  export RSYNCDIRECTORINTTEST_TEST_LOCAL_SYNC_TARGET_DIR=${RSYNCDIRECTORINTTEST_TEST_LOCAL_SYNC_TARGET_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/test_local_sync_target}
-  export RSYNCDIRECTORINTTEST_DOCKER_DIR=${RSYNCDIRECTORINTTEST_DOCKER_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/docker}
-  export RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE=${RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE:-$RSYNCDIRECTORINTTEST_DOCKER_DIR/id_rsa}
-  export RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_PUB=${RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_PUB:-${RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE}.pub}
-  export RSYNCDIRECTORINTTEST_VIRTENV_DIR=${RSYNCDIRECTORINTTEST_VIRTENV_DIR:-$RSYNCDIRECTORINTTEST_PARENT_DIR/virtenv}
+  export SYNCDIRECTORINTTEST_PARENT_DIR=${SYNCDIRECTORINTTEST_PARENT_DIR:-/var/tmp/syncdirector-integration-test}
+  export SYNCDIRECTORINTTEST_CONFIG_DIR=${SYNCDIRECTORINTTEST_CONFIG_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/config}
+  export SYNCDIRECTORINTTEST_CONFIG_FILE=${SYNCDIRECTORINTTEST_CONFIG_FILE:-syncdirector.yaml}
+  export SYNCDIRECTORINTTEST_LOCK_DIR=${SYNCDIRECTORINTTEST_LOCK_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/lock}
+  export SYNCDIRECTORINTTEST_BLOCK_DIR=${SYNCDIRECTORINTTEST_BLOCK_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/block}
+  export SYNCDIRECTORINTTEST_PID_DIR=${SYNCDIRECTORINTTEST_PID_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/pid}
+  export SYNCDIRECTORINTTEST_TEST_DATA_DIR=${SYNCDIRECTORINTTEST_TEST_DATA_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/test_data}
+  export SYNCDIRECTORINTTEST_TEST_LOCAL_SYNC_TARGET_DIR=${SYNCDIRECTORINTTEST_TEST_LOCAL_SYNC_TARGET_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/test_local_sync_target}
+  export SYNCDIRECTORINTTEST_DOCKER_DIR=${SYNCDIRECTORINTTEST_DOCKER_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/docker}
+  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE:-$SYNCDIRECTORINTTEST_DOCKER_DIR/id_rsa}
+  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_PUB=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_PUB:-${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE}.pub}
+  export SYNCDIRECTORINTTEST_VIRTENV_DIR=${SYNCDIRECTORINTTEST_VIRTENV_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/virtenv}
   # A container to which we will test rsyncing to "remotely".
-  export RSYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME=${RSYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME:-rsyncdirector_inttest_target}
+  export SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME=${SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME:-syncdirector_inttest_target}
   # A "remote" container that we will use to check for "remote" lock files.
-  export RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME=${RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME:-rsyncdirector_inttest_remote}
-  export RSYNCDIRECTORINTTEST_IMAGE_NAME=${RSYNCDIRECTORINTTEST_IMAGE_NAME:-rsyncdirector_inttest}
-  export RSYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT=${RSYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT:-22222}
-  export RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT=${RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT:-22223}
+  export SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME=${SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME:-syncdirector_inttest_remote}
+  export SYNCDIRECTORINTTEST_IMAGE_NAME=${SYNCDIRECTORINTTEST_IMAGE_NAME:-syncdirector_inttest}
+  export SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT=${SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT:-22222}
+  export SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT=${SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT:-22223}
 
   # It doesn't really matter what this password is. We just need something
   # with which we can ssh/rsync to the container to execute the tests
-  export RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD=${RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD:-password123}
-  export RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE=${RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE:-$RSYNCDIRECTORINTTEST_PARENT_DIR/test-container-root-passwd.txt}
+  export SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD=${SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD:-password123}
+  export SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE=${SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE:-$SYNCDIRECTORINTTEST_PARENT_DIR/test-container-root-passwd.txt}
 
-  export RSYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS=${RSYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS:-10}
-  export RSYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL=${RSYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL:-0.5}
+  export SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS=${SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS:-10}
+  export SYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL=${SYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL:-0.5}
 
-  export RSYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_ADDR=${RSYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_ADDR:-localhost}
-  export RSYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_PORT=${RSYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_PORT:-9091}
+  export SYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_ADDR=${SYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_ADDR:-localhost}
+  export SYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_PORT=${SYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_PORT:-9091}
 
-  export RSYNCDIRECTORINTTEST_WHICH_PATH=${RSYNCDIRECTORINTTEST_WHICH_PATH:-/usr/bin/which}
+  export SYNCDIRECTORINTTEST_WHICH_PATH=${SYNCDIRECTORINTTEST_WHICH_PATH:-/usr/bin/which}
 
   set +e
 }
@@ -138,15 +138,15 @@ function build_docker_test_image {
   local start_dir=$(pwd)
 
   # Generate an ssh key to be added to the docker image when we build it.
-  ssh-keygen -q -t rsa -N '' -f $RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE <<<y 2>&1 >/dev/null
+  ssh-keygen -q -t rsa -N '' -f $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE <<<y 2>&1 >/dev/null
 
   # Copy the docker file to the "build" dir and build the docker image
-  cp rsyncdirector/integration_tests/docker/Dockerfile $RSYNCDIRECTORINTTEST_DOCKER_DIR
-  cd $RSYNCDIRECTORINTTEST_DOCKER_DIR
-  docker build --build-arg root_passwd=$RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD -t $RSYNCDIRECTORINTTEST_IMAGE_NAME . --network=host
+  cp syncdirector/integration_tests/docker/Dockerfile $SYNCDIRECTORINTTEST_DOCKER_DIR
+  cd $SYNCDIRECTORINTTEST_DOCKER_DIR
+  docker build --build-arg root_passwd=$SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD -t $SYNCDIRECTORINTTEST_IMAGE_NAME . --network=host
 
   # Write out the password to a text file
-  echo "$RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD" > $RSYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE
+  echo "$SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD" > $SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE
 
   cd $start_dir
 }
@@ -158,18 +158,18 @@ function build_docker_test_image {
 function start_docker_containers {
 
   # Fire up the target docker container
-  docker run --rm -d --name $RSYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME -p ${RSYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT}:22 $RSYNCDIRECTORINTTEST_IMAGE_NAME
-  docker run --rm -d --name $RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME -p ${RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT}:22 $RSYNCDIRECTORINTTEST_IMAGE_NAME
+  docker run --rm -d --name $SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME -p ${SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT}:22 $SYNCDIRECTORINTTEST_IMAGE_NAME
+  docker run --rm -d --name $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME -p ${SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT}:22 $SYNCDIRECTORINTTEST_IMAGE_NAME
 
   # Because we are likely going to run this multiple times and idempotency is
   # king, we want to ensure that we do not already have a set of keys for
   # the containers.
-  ssh-keygen -f "$HOME/.ssh/known_hosts" -R "[localhost]:$RSYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT"
-  ssh-keygen -f "$HOME/.ssh/known_hosts" -R "[localhost]:$RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT"
+  ssh-keygen -f "$HOME/.ssh/known_hosts" -R "[localhost]:$SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT"
+  ssh-keygen -f "$HOME/.ssh/known_hosts" -R "[localhost]:$SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT"
 
   # ssh to the docker containers automatically accepting the host keys
-  ssh -p $RSYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT -i $RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE -o StrictHostKeyChecking=no root@localhost hostname
-  ssh -p $RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT -i $RSYNCDIRECTORINTTEST_SSH_IDENTITY_FILE -o StrictHostKeyChecking=no root@localhost hostname
+  ssh -p $SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT -i $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE -o StrictHostKeyChecking=no root@localhost hostname
+  ssh -p $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT -i $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE -o StrictHostKeyChecking=no root@localhost hostname
 }
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -187,7 +187,7 @@ function configure_firewall {
         # Check to see if it is active
         if ! ssh root@localhost ufw status | grep inactive > /dev/null
         then
-          for i in $RSYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT $RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT
+          for i in $SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT
           do
             echo "Adding $i to ufw firewall"
             ssh root@localhost ufw allow ${i}/tcp
@@ -213,14 +213,14 @@ function configure_firewall {
 #-------------------------------------------------------------------------------
 function create_virtenv {
   local env_type=$1
-  local virt_env_dir=$RSYNCDIRECTORINTTEST_VIRTENV_DIR
+  local virt_env_dir=$SYNCDIRECTORINTTEST_VIRTENV_DIR
 
   if [ "$env_type" == "dev" ];
   then
-    virt_env_dir=~/.virtualenvs/rsyncdirector
+    virt_env_dir=~/.virtualenvs/syncdirector
   fi
 
-  $RSYNCDIRECTORINTTEST_PYTHON -mvenv $virt_env_dir
+  $SYNCDIRECTORINTTEST_PYTHON -mvenv $virt_env_dir
   source $virt_env_dir/bin/activate
   pip install -U setuptools pip
   pip install .
@@ -239,7 +239,7 @@ function create_virtenv {
 function create_test_env_file {
   OUTFILE=.env
   echo > $OUTFILE
-  env | grep RSYNCDIRECTORINTTEST_ | sort >> $OUTFILE
+  env | grep SYNCDIRECTORINTTEST_ | sort >> $OUTFILE
 }
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -265,9 +265,9 @@ function setup {
   echo "Setting up test environment"
   # Now create the directory structure needed for the tests.
   dirs=(
-    "$RSYNCDIRECTORINTTEST_PARENT_DIR"
-    "$RSYNCDIRECTORINTTEST_CONFIG_DIR"
-    "$RSYNCDIRECTORINTTEST_DOCKER_DIR"
+    "$SYNCDIRECTORINTTEST_PARENT_DIR"
+    "$SYNCDIRECTORINTTEST_CONFIG_DIR"
+    "$SYNCDIRECTORINTTEST_DOCKER_DIR"
   )
   for dir in "${dirs[@]}"
   do
@@ -291,16 +291,16 @@ function setup {
 function teardown {
   echo "Tearing down test environment"
   echo "Deleting test dirs"
-  rm -rf $RSYNCDIRECTORINTTEST_PARENT_DIR
+  rm -rf $SYNCDIRECTORINTTEST_PARENT_DIR
 
   # It is possible that there is no container or images in existence, but we
   # will stop any running container and delete the image to ensure a clean
   # slate.
   echo "Stopping docker container and deleting test image"
   set +e
-  docker stop $RSYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME 2> /dev/null
-  docker stop $RSYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME 2> /dev/null
-  docker rmi $RSYNCDIRECTORINTTEST_IMAGE_NAME 2> /dev/null
+  docker stop $SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME 2> /dev/null
+  docker stop $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME 2> /dev/null
+  docker rmi $SYNCDIRECTORINTTEST_IMAGE_NAME 2> /dev/null
   set -e
 
   echo "Test environment clean-up complete"
@@ -315,24 +315,24 @@ function teardown {
 
 function run_tests {
   set -e
-  source $RSYNCDIRECTORINTTEST_VIRTENV_DIR/bin/activate
+  source $SYNCDIRECTORINTTEST_VIRTENV_DIR/bin/activate
   export PYTHONTRACEMALLOC=1
 
   # Uncomment when we start building unit tests
   # Run the unit tests
   # echo "======================================================================="
   # echo "Running the unit tests"
-  # coverage run -m unittest discover -s rsyncdirector/tests # add -k $test_name
+  # coverage run -m unittest discover -s syncdirector/tests # add -k $test_name
 
   if [ "$OMIT_INTEGRATION_TESTS" -ne 1 ]
   then
     echo "======================================================================="
     echo "Running the integration tests"
-    coverage run --append -m unittest discover -s rsyncdirector/integration_tests --failfast # add -k $test_name
+    coverage run --append -m unittest discover -s syncdirector/integration_tests --failfast # add -k $test_name
   fi
 
-  coverage report --omit=rsyncdirector/integration_tests/*
-  coverage html --omit=rsyncdirector/integration_tests/*
+  coverage report --omit=syncdirector/integration_tests/*
+  coverage html --omit=syncdirector/integration_tests/*
   set +e
 }
 

@@ -4,10 +4,10 @@ requires = ["setuptools==75.8.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rsyncdirector"
-version = "0.1.4"
+name = "syncdirector"
+version = "0.1.0"
 authors = [{ name = "Ryan Chapin", email = "rchapin@nbinteractive.com" }]
-description = "A tool to orchestrate rsyncing of data between multiple machines and instances of rsyncdirector"
+description = "A tool to orchestrate rsyncing of data between multiple machines and instances of syncdirector"
 license = { file = "LICENSE" }
 requires-python = ">=3.13"
 dynamic = ["readme", "dependencies", "optional-dependencies"]
@@ -18,11 +18,11 @@ classifiers = [
 ]
 
 [project.scripts]
-rsyncdirector = "rsyncdirector.main:main"
+syncdirector = "syncdirector.main:main"
 
 [project.urls]
-Homepage = "https://github.com/rchapin/rsyncdirector"
-readme = "https://github.com/rchapin/rsyncdirector/README.md"
+Homepage = "https://github.com/rchapin/syncdirector"
+readme = "https://github.com/rchapin/syncdirector/README.md"
 
 [tool.setuptools.dynamic]
 readme = { file = ["README.md"], content-type = "text/markdown"}
@@ -32,11 +32,11 @@ optional-dependencies.dev = { file = ["requirements_dev.txt"] }
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["rsyncdirector*"]
+include = ["syncdirector*"]
 exclude = [
-    "rsyncdirector.integration_tests*",
-    "rsyncdirector.tests*",
-    "rsyncdirector.resources*",
+    "syncdirector.integration_tests*",
+    "syncdirector.tests*",
+    "syncdirector.resources*",
     "deployment*",
 ]
 

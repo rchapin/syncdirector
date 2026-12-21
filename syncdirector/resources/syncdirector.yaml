@@ -4,16 +4,16 @@
 # Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
 # All rights reserved.
 
-# The "name" for this instance of rsyncdirector.  It will be appended to the pid file.
-rsync_id: "my_rsyncdirector_instance"
+# The "name" for this instance of syncdirector.  It will be appended to the pid file.
+rsync_id: "my_syncdirector_instance"
 
 # Schedule on which we want these jobs to run. Uses the same syntax as a standard Linux cron job.
 cron_schedule: "* * * * *"
 
-# Directory into which we will write a pid file on the host on which rsyncdirector is running.  This
+# Directory into which we will write a pid file on the host on which syncdirector is running.  This
 # will prevent two instances of the application running at the same time.  Default is
-# /var/run/rsyncdirector.
-pid_file_dir: /var/run/rsyncdirector
+# /var/run/syncdirector.
+pid_file_dir: /var/run/syncdirector
 
 # Optional configurations for the prometheus_client that when running will return Prometheus metrics
 # when hitting http://$host:$port/metrics.  Defaults are listed below.
@@ -70,7 +70,7 @@ jobs:
     # running this rsync job.
     lock_files:
       - type: local
-        path: /var/run/rsyncdirector/local_desktop_to_backup_a
+        path: /var/run/syncdirector/local_desktop_to_backup_a
       - type: remote
         host: backup_a.example.com
         user: root
@@ -79,7 +79,7 @@ jobs:
         # Optional path to a private SSH key to use to authenticate
         # with the remote host.
         private_ssh_key: /var/tmp/some-private-ssh-key
-        path: /var/run/rsyncdirector/local_desktop_to_backup_a
+        path: /var/run/syncdirector/local_desktop_to_backup_a
 
     # Optional configuration that directs the job to block on any of the specified block files on
     # either the localhost or any remote host.  This is useful if you want to ensure that this job
@@ -117,7 +117,7 @@ jobs:
           - "--exclude '.cache'"
           - "--exclude 'Downloads'"
       # A command executed on the local host.  For the time-being, commands are only enabled to run
-      # on the host on which rsyncdirector is running as the rsyncdirector user.
+      # on the host on which syncdirector is running as the syncdirector user.
       - action: command
         id: command.sh
         command: /path/to/some/command.sh

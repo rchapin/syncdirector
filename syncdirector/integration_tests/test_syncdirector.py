@@ -8,8 +8,8 @@ import os
 import stat
 from datetime import timedelta
 
-import rsyncdirector.lib.config as cfg
-from rsyncdirector.integration_tests.int_test_utils import (
+import syncdirector.lib.config as cfg
+from syncdirector.integration_tests.int_test_utils import (
     RSYNC_ID_DEFAULT,
     BlocksOn,
     BlocksOnRemote,
@@ -21,11 +21,11 @@ from rsyncdirector.integration_tests.int_test_utils import (
     RemoteLockFile,
     SyncAction,
 )
-from rsyncdirector.integration_tests.it_base import ExpectedData, ExpectedDir, ExpectedFile, ITBase
-from rsyncdirector.integration_tests.metrics_scraper import Metric, MetricsConditions, WaitFor
-from rsyncdirector.lib.config import JobType
-from rsyncdirector.lib.envvars import EnvVars
-from rsyncdirector.lib.rsyncdirector import RsyncDirector
+from syncdirector.integration_tests.it_base import ExpectedData, ExpectedDir, ExpectedFile, ITBase
+from syncdirector.integration_tests.metrics_scraper import Metric, MetricsConditions, WaitFor
+from syncdirector.lib.config import JobType
+from syncdirector.lib.envvars import EnvVars
+from syncdirector.lib.syncdirector import SyncDirector
 
 RUNONCE_ENV_VAR_KEY = f"{cfg.ENV_VAR_PREFIX}_{cfg.ENV_VAR_RUNONCE}"
 RUNONCE_ENV_VAR = {RUNONCE_ENV_VAR_KEY: "1"}
@@ -36,13 +36,13 @@ ls -al /var/tmp/
 """
 
 
-class ITRsyncDirector(ITBase):
+class ITSyncDirector(ITBase):
 
     def tearDown(self):
         self.metrics_scraper.shutdown()
         IntegrationTestUtils.stop_docker_containers(self.logger, self.test_configs)
 
-    def run_rsyncdirector(self, override_configs: dict[str, str] | None = None) -> RsyncDirector:
+    def run_syncdirector(self, override_configs: dict[str, str] | None = None) -> SyncDirector:
         config_path = os.path.join(
             self.test_configs["config_dir"], self.test_configs["config_file"]
         )
@@ -52,16 +52,16 @@ class ITRsyncDirector(ITBase):
                 os.environ[k] = v
 
         env_vars = EnvVars.get_env_vars(cfg.ENV_VAR_PREFIX)
-        self.logger.info("Starting RsyncDirector")
-        rsyncdirector = RsyncDirector(self.logger, env_vars)
-        rsyncdirector.start()
+        self.logger.info("Starting SyncDirector")
+        syncdirector = SyncDirector(self.logger, env_vars)
+        syncdirector.start()
 
         # Unset any envs so that we do not pollute any following tests
         if override_configs is not None:
             for k in override_configs:
                 os.environ.pop(k, None)
 
-        return rsyncdirector
+        return syncdirector
 
     def test_will_shutdown_when_finding_an_existing_pid_file_that_is_not_our_pid(self):
         """
@@ -72,7 +72,7 @@ class ITRsyncDirector(ITBase):
         IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
 
         # Write out the pid file with a pid that will not be the same as the running process.
-        pid_file_name = f"rsyncdirector-{RSYNC_ID_DEFAULT}.pid"
+        pid_file_name = f"syncdirector-{RSYNC_ID_DEFAULT}.pid"
         pid_file_path = os.path.join(self.test_configs["pid_dir"], pid_file_name)
         with open(pid_file_path, "w") as fh:
             fh.write("1")
@@ -100,8 +100,8 @@ class ITRsyncDirector(ITBase):
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
 
-        rsyncdirector = self.run_rsyncdirector()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector = self.run_syncdirector()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -137,8 +137,8 @@ class ITRsyncDirector(ITBase):
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
 
-        rsyncdirector = self.run_rsyncdirector()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector = self.run_syncdirector()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -161,8 +161,8 @@ class ITRsyncDirector(ITBase):
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
 
-        rsyncdirector = self.run_rsyncdirector()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector = self.run_syncdirector()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -217,12 +217,12 @@ class ITRsyncDirector(ITBase):
             ]
 
             IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            rsyncdirector = self.run_rsyncdirector()
+            syncdirector = self.run_syncdirector()
 
             metrics_conditions = MetricsConditions(
                 metrics=[
                     Metric(
-                        name="rsyncdirector_blocked_total",
+                        name="syncdirector_blocked_total",
                         labels={"rsync_id": app_configs.rsync_id, "job_id": "local_to_container"},
                         value=1.0,
                     )
@@ -236,7 +236,7 @@ class ITRsyncDirector(ITBase):
                 poll_interval=timedelta(seconds=self.waitfor_poll_interval),
             )
             # Once we see that we have been blocked at least once, remove the lock file and the
-            # rsyncdirector should continue executing the job.
+            # syncdirector should continue executing the job.
             result = conn.run(f"rm {remote_block_file_path}", warn=True, hide=True)
             if not result.ok:
                 self.fail("unable to remove test lockfile on remote test host")
@@ -247,7 +247,7 @@ class ITRsyncDirector(ITBase):
             if conn is not None:
                 conn.close()
 
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -286,12 +286,12 @@ class ITRsyncDirector(ITBase):
         ]
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        rsyncdirector = self.run_rsyncdirector()
+        syncdirector = self.run_syncdirector()
 
         metrics_conditions = MetricsConditions(
             metrics=[
                 Metric(
-                    name="rsyncdirector_blocked_total",
+                    name="syncdirector_blocked_total",
                     labels={"rsync_id": app_configs.rsync_id, "job_id": "local_to_container"},
                     value=1.0,
                 )
@@ -305,11 +305,11 @@ class ITRsyncDirector(ITBase):
             poll_interval=timedelta(seconds=self.waitfor_poll_interval),
         )
         # Once we see that we have been blocked at least once, remove the lock file and the
-        # rsyncdirector should continue executing the job.
+        # syncdirector should continue executing the job.
         self.logger.info("removing local block file", local_block_file_path=local_block_file_path)
         os.remove(local_block_file_path)
 
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -370,14 +370,14 @@ class ITRsyncDirector(ITBase):
             ]
 
             IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            rsyncdirector = self.run_rsyncdirector()
+            syncdirector = self.run_syncdirector()
 
             # Once we see that we have been blocked at least once, remove the remote lock file and then
             # we should block on the local lock file.
             metrics_conditions = MetricsConditions(
                 metrics=[
                     Metric(
-                        name="rsyncdirector_blocked_total",
+                        name="syncdirector_blocked_total",
                         labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
                         value=1.0,
                     )
@@ -399,11 +399,11 @@ class ITRsyncDirector(ITBase):
                 self.fail("unable to remove test lockfile on remote test host")
 
             # Once we see that we have been blocked once more, remove the lock file and the
-            # rsyncdirector should continue executing the job.
+            # syncdirector should continue executing the job.
             metrics_conditions = MetricsConditions(
                 metrics=[
                     Metric(
-                        name="rsyncdirector_blocked_total",
+                        name="syncdirector_blocked_total",
                         labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
                         value=2.0,
                     )
@@ -428,7 +428,7 @@ class ITRsyncDirector(ITBase):
             if conn is not None:
                 conn.close()
 
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -497,13 +497,13 @@ class ITRsyncDirector(ITBase):
             ]
 
             IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            rsyncdirector = self.run_rsyncdirector()
+            syncdirector = self.run_syncdirector()
 
             # Wait until we see metrics that indicate that we have written two lock files.
             metrics_conditions = MetricsConditions(
                 metrics=[
                     Metric(
-                        name="rsyncdirector_lock_files",
+                        name="syncdirector_lock_files",
                         labels={
                             "rsync_id": app_configs.rsync_id,
                             "job_id": "local_to_container_multi_lock_files",
@@ -540,8 +540,8 @@ class ITRsyncDirector(ITBase):
             if conn is not None:
                 conn.close()
 
-        rsyncdirector.shutdown()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.shutdown()
+        syncdirector.join(timeout=5.0)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
     def test_runs_a_scheduled_job(self):
@@ -577,12 +577,12 @@ class ITRsyncDirector(ITBase):
         ]
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        rsyncdirector = self.run_rsyncdirector()
+        syncdirector = self.run_syncdirector()
 
         metrics_conditions = MetricsConditions(
             metrics=[
                 Metric(
-                    name="rsyncdirector_runs_completed_total",
+                    name="syncdirector_runs_completed_total",
                     labels={"rsync_id": rsync_id},
                     value=1.0,
                 )
@@ -597,8 +597,8 @@ class ITRsyncDirector(ITBase):
             poll_interval=timedelta(seconds=self.waitfor_poll_interval),
         )
 
-        rsyncdirector.shutdown()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.shutdown()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
 
     def test_runs_multiple_jobs(self):
@@ -664,8 +664,8 @@ class ITRsyncDirector(ITBase):
         )
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        rsyncdirector = self.run_rsyncdirector()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector = self.run_syncdirector()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -717,12 +717,12 @@ class ITRsyncDirector(ITBase):
             ]
 
             IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            rsyncdirector = self.run_rsyncdirector()
+            syncdirector = self.run_syncdirector()
 
             metrics_conditions = MetricsConditions(
                 metrics=[
                     Metric(
-                        name="rsyncdirector_blocked_total",
+                        name="syncdirector_blocked_total",
                         labels={"rsync_id": app_configs.rsync_id, "job_id": "interruptable_wait"},
                         value=1.0,
                     )
@@ -737,7 +737,7 @@ class ITRsyncDirector(ITBase):
             )
             # Once we see that we have been blocked at least once, call shutdown.  If it shuts down
             # the test will fall through and pass.
-            rsyncdirector.shutdown()
+            syncdirector.shutdown()
 
         except Exception as e:
             self.fail(f"error occurred setting up block on remote host; e={e}")
@@ -745,7 +745,7 @@ class ITRsyncDirector(ITBase):
             if conn is not None:
                 conn.close()
 
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.join(timeout=5.0)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
     def test_when_block_times_out_it_exits_the_job(self):
@@ -799,12 +799,12 @@ class ITRsyncDirector(ITBase):
             ]
 
             IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            rsyncdirector = self.run_rsyncdirector()
+            syncdirector = self.run_syncdirector()
 
             metrics_conditions = MetricsConditions(
                 metrics=[
                     Metric(
-                        name="rsyncdirector_job_skipped_for_block_timeout_total",
+                        name="syncdirector_job_skipped_for_block_timeout_total",
                         labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
                         value=1.0,
                     )
@@ -818,7 +818,7 @@ class ITRsyncDirector(ITBase):
                 timeout=timedelta(seconds=90),
                 poll_interval=timedelta(seconds=self.waitfor_poll_interval),
             )
-            rsyncdirector.shutdown()
+            syncdirector.shutdown()
 
         except Exception as e:
             self.fail(f"error occurred setting up block on remote host; e={e}")
@@ -826,7 +826,7 @@ class ITRsyncDirector(ITBase):
             if conn is not None:
                 conn.close()
 
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
 
     def test_block_and_lock_on_same_file(self):
@@ -871,12 +871,12 @@ class ITRsyncDirector(ITBase):
         ]
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        rsyncdirector = self.run_rsyncdirector()
+        syncdirector = self.run_syncdirector()
 
         metrics_conditions = MetricsConditions(
             metrics=[
                 Metric(
-                    name="rsyncdirector_blocked_total",
+                    name="syncdirector_blocked_total",
                     labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
                     value=1.0,
                 )
@@ -890,7 +890,7 @@ class ITRsyncDirector(ITBase):
             poll_interval=timedelta(seconds=self.waitfor_poll_interval),
         )
         # Once we see that we have been blocked at least once, remove the lock file and the
-        # rsyncdirector should continue executing the job.
+        # syncdirector should continue executing the job.
         self.logger.info("removing local block file", local_block_file_path=lock_file_path)
         os.remove(lock_file_path)
 
@@ -898,7 +898,7 @@ class ITRsyncDirector(ITBase):
         metrics_conditions = MetricsConditions(
             metrics=[
                 Metric(
-                    name="rsyncdirector_lock_files",
+                    name="syncdirector_lock_files",
                     labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
                     value=1.0,
                 )
@@ -912,7 +912,7 @@ class ITRsyncDirector(ITBase):
             poll_interval=timedelta(seconds=self.waitfor_poll_interval),
         )
 
-        rsyncdirector.join(timeout=5.0)
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
@@ -985,8 +985,8 @@ class ITRsyncDirector(ITBase):
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
 
-        rsyncdirector = self.run_rsyncdirector()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector = self.run_syncdirector()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
 
         # Verify that the tarball was created in the expected new directory.
@@ -1044,7 +1044,7 @@ class ITRsyncDirector(ITBase):
 
         IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
 
-        rsyncdirector = self.run_rsyncdirector()
-        rsyncdirector.join(timeout=5.0)
+        syncdirector = self.run_syncdirector()
+        syncdirector.join(timeout=5.0)
         self.validate_post_conditions(expected_data)
         IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)

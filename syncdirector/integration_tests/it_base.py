@@ -14,10 +14,10 @@ from typing import Callable, List, Set, Tuple
 
 import psutil
 
-from rsyncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
-from rsyncdirector.integration_tests.metrics_scraper import MetricsScraper, MetricsScraperCfg
-from rsyncdirector.lib import logging
-from rsyncdirector.lib.config import JobType
+from syncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
+from syncdirector.integration_tests.metrics_scraper import MetricsScraper, MetricsScraperCfg
+from syncdirector.lib import logging
+from syncdirector.lib.config import JobType
 
 DOCKER_SSH_WAIT_TIME = 1
 
@@ -48,9 +48,9 @@ class ITBase(unittest.TestCase):
 
     def setUp(self):
         self.logger = logging.get_logger(
-            name="rsyncdirector-inttest",
+            name="syncdirector-inttest",
             log_level="INFO",
-            const_kvs=dict(process="rsyncdirector-inttest"),
+            const_kvs=dict(process="syncdirector-inttest"),
             cache_logger=False,
             force_reconfig=True,
         )

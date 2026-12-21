@@ -13,7 +13,7 @@ from typing import Tuple
 import psutil
 from fabric import Connection
 
-from rsyncdirector.lib.logging import Logger
+from syncdirector.lib.logging import Logger
 
 
 class PidFile(ABC):

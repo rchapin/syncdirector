@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import dataclass
 
-from rsyncdirector.lib.utils import Utils
+from syncdirector.lib.utils import Utils
 
 
 @dataclass

@@ -9,8 +9,8 @@ from typing import List
 
 from invoke import run
 
-from rsyncdirector.lib.enums import RunResult
-from rsyncdirector.lib.logging import Logger, LogStreamer
+from syncdirector.lib.enums import RunResult
+from syncdirector.lib.logging import Logger, LogStreamer
 
 
 class Command(object):
