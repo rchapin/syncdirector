@@ -6,8 +6,9 @@
 
 import shlex
 import time
+import unittest
 from abc import abstractmethod
-from typing import List, Tuple
+from typing import TYPE_CHECKING, List, Tuple
 
 from syncdirector.lib.lock_scripts import LockFileContents, acquire_argv, release_argv
 
@@ -29,8 +30,15 @@ C2 = contents("T2", "b")
 
 HOLD_MUTEX_SECONDS = 5
 
+if TYPE_CHECKING:
+    # So that the type checker sees the TestCase methods the cases call. A TestCase at runtime would
+    # be collected and run on its own, without a lock host.
+    MixinBase = unittest.TestCase
+else:
+    MixinBase = object
 
-class LockScriptCases:
+
+class LockScriptCases(MixinBase):
     """
     The lock script cases, run on a lock host through `shell` and `run_script`. Every file on the
     lock host is set up and checked with shell commands, so that the same cases run on the local
@@ -44,14 +52,6 @@ class LockScriptCases:
     @abstractmethod
     def run_script(self, argv: List[str]) -> str:
         """Runs a lock script as syncdirector does, returning its stdout."""
-
-    # Set by the TestCase that mixes this in.
-    assertEqual: object
-    assertTrue: object
-    assertFalse: object
-    assertIn: object
-    skipTest: object
-    addCleanup: object
 
     def setUp(self):
         rc, out = self.shell("mktemp -d")
