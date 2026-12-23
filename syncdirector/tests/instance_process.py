@@ -47,11 +47,13 @@ class InstanceProcess:
         home_dir: Optional[str] = None,
         run_once: bool = True,
         dry_run: bool = False,
+        extra_env: Optional[Dict[str, str]] = None,
     ) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith(f"{cfg.ENV_VAR_PREFIX}_")}
         env[cfg.CONFIG_ENV_VAR_KEY] = config_path
         env[cfg.RUNONCE_ENV_VAR_KEY] = "1" if run_once else "0"
         env[cfg.DRYRUN_ENV_VAR_KEY] = "1" if dry_run else "0"
+        env.update(extra_env or {})
         if home_dir is not None:
             env["HOME"] = home_dir
         self.log_path = log_path

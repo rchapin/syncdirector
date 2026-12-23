@@ -8,10 +8,14 @@ import fcntl
 import os
 import signal
 import stat
+import subprocess
+import time
+import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional
 
 from syncdirector.integration_tests.int_test_utils import (
+    INSTANCE_ID_DEFAULT,
     ContainerType,
     IntegrationTestUtils,
     action,
@@ -25,11 +29,13 @@ from syncdirector.integration_tests.it_base import (
     ExpectedFile,
 )
 from syncdirector.integration_tests.test_lock_scripts_remote import RemoteLockITBase
+from syncdirector.lib.config import SHUTDOWN_TIMEOUT
 from syncdirector.lib.lock_scripts import LockFileContents
-from syncdirector.tests.instance_process import InstanceProcess
+from syncdirector.tests.instance_process import InstanceProcess, free_port
 
 # Long enough for a start-up, a job, and a shutdown.
 PROCESS_TIMEOUT = 60
+SECOND_INSTANCE_ID = "test-instance-2"
 REMOTE_HOST = "remote"
 REMOTE_LOCK_PATH = "/var/tmp/l1"
 
@@ -56,15 +62,21 @@ class ITSyncDirector(RemoteLockITBase):
         return {REMOTE_HOST: IntegrationTestUtils.host_entry(self.test_configs, ContainerType.REMOTE)}
 
     def start(
-        self, jobs: List[Dict[str, Any]], run_once: bool = True, **kwargs
+        self,
+        jobs: List[Dict[str, Any]],
+        run_once: bool = True,
+        instance_id: str = INSTANCE_ID_DEFAULT,
+        **kwargs,
     ) -> InstanceProcess:
         app_config = IntegrationTestUtils.app_config(
-            self.test_configs, jobs, hosts=self.hosts(), **kwargs
+            self.test_configs, jobs, hosts=self.hosts(), instance_id=instance_id, **kwargs
         )
-        config_path = IntegrationTestUtils.write_app_config(self.test_configs, app_config)
-        log_path = os.path.join(
-            self.test_configs["config_dir"], f"instance-{uuid.uuid4().hex[:8]}.log"
+        # One file per instance, so that instances running side by side keep their own config.
+        name = f"{instance_id}-{uuid.uuid4().hex[:8]}"
+        config_path = IntegrationTestUtils.write_app_config(
+            self.test_configs, app_config, f"{name}.yaml"
         )
+        log_path = os.path.join(self.test_configs["config_dir"], f"instance-{name}.log")
         instance = InstanceProcess(config_path, log_path, home_dir=self.home_dir, run_once=run_once)
         self.addCleanup(instance.kill)
         return instance
@@ -376,3 +388,134 @@ class ITSyncDirector(RemoteLockITBase):
         self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
         self.assertEqual("action_failed", instance.messages("job end")[0]["outcome"])
         self.validate_post_conditions(expected_data)
+
+    def test_two_instances_share_a_lock(self):
+        record = os.path.join(self.test_configs["test_data_dir"], "record")
+
+        def jobs(instance_id: str) -> List[Dict[str, Any]]:
+            command = (
+                f"echo 'start {instance_id}' >> {record}; sleep 2; "
+                f"echo 'end {instance_id}' >> {record}"
+            )
+            return [job("j1", [self.remote_lock()], [action("a1", command)])]
+
+        instances = {
+            INSTANCE_ID_DEFAULT: self.start(jobs(INSTANCE_ID_DEFAULT)),
+            # Each instance on a host needs its own metrics port.
+            SECOND_INSTANCE_ID: self.start(
+                jobs(SECOND_INSTANCE_ID),
+                instance_id=SECOND_INSTANCE_ID,
+                metrics=dict(port=free_port(), linger=0),
+            ),
+        }
+        for instance in instances.values():
+            self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+
+        with open(record) as fh:
+            lines = fh.read().splitlines()
+        first = lines[0].split()[1]
+        (second,) = set(instances) - {first}
+        # Neither instance's start falls between the other's start and end.
+        self.assertEqual(
+            [f"start {first}", f"end {first}", f"start {second}", f"end {second}"], lines
+        )
+        self.assertTrue(instances[second].messages("waiting for lock", last_result="HELD"))
+        self.assertIsNone(self.remote_file(REMOTE_LOCK_PATH))
+
+    def test_metrics_port_in_use(self):
+        jobs = [job("j1", [lock(self.local_lock_path)], [action("a1", "true")])]
+        first = self.start(jobs, run_once=False, cron_schedule="0 0 1 1 *")
+        started = first.wait_for_log("metrics server started")
+        second = self.start(jobs, instance_id=SECOND_INSTANCE_ID)
+        self.assertNotEqual(0, second.wait(PROCESS_TIMEOUT))
+        prefix = f"metrics port bind failed: {started['address']}:{started['port']} "
+        failed = [e for e in second.logs() if e.get("message", "").startswith(prefix)]
+        self.assertEqual(1, len(failed), f"no log starting {prefix!r}; log={second.log_path}")
+        self.assertEqual([], second.messages("job start"))
+        first.signal(signal.SIGTERM)
+        self.assertEqual(0, first.wait(PROCESS_TIMEOUT))
+
+    def test_metrics_up_at_start(self):
+        port = int(self.test_configs["metrics_scraper_target_port"])
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", "true")])],
+            run_once=False,
+            cron_schedule="0 0 1 1 *",
+            metrics=dict(addr="127.0.0.1", port=port, linger=0),
+        )
+        instance.wait_for_log("metrics server started")
+        # One request, with no retry: the server listens before the log line is written.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+            self.assertEqual(200, response.status)
+            self.assertIn("syncdirector_jobs_total", response.read().decode())
+        instance.signal(signal.SIGTERM)
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+
+    def test_chain_and_remote_to_remote_rsync(self):
+        # The test host to the target container, then the target container to remote2.
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        remote2 = self.test_configs[ContainerType.REMOTE2.name_key]
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [self.remote_lock()],
+                    [
+                        action("to_target", self.rsync_to_target(source_data_dir)),
+                        action(
+                            "target_to_remote2",
+                            self.on_target(f"rsync -av /data/d1 root@{remote2}:/data"),
+                        ),
+                    ],
+                )
+            ]
+        )
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.validate_post_conditions(expected_data)
+        rc, out = self.container_shell(ContainerType.REMOTE2, "stat -c '%s' /data/d1/f1.txt")
+        self.assertEqual(0, rc)
+        self.assertEqual(expected_data.files[0].bytes, int(out.strip()))
+
+    def test_shutdown_cap(self):
+        port = int(self.test_configs["metrics_scraper_target_port"])
+        linger = 5
+        mutex = f"{self.local_lock_path}.mutex"
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    # Release keeps retrying past shutdown_timeout.
+                    [lock(self.local_lock_path, release_timeout=600)],
+                    [action("a1", "sleep 600")],
+                )
+            ],
+            metrics=dict(addr="127.0.0.1", port=port, linger=linger),
+        )
+        token = instance.wait_for_log("job start")["token"]
+        instance.wait_for_log("action start")
+        # Holds the mutex so that every release attempt is BUSY.
+        holder = subprocess.Popen(["flock", mutex, "sleep", "600"], start_new_session=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        while subprocess.run(["flock", "-n", mutex, "true"]).returncode == 0:
+            time.sleep(0.05)
+
+        instance.signal(signal.SIGTERM)
+        deadline = time.monotonic() + SHUTDOWN_TIMEOUT + PROCESS_TIMEOUT
+        while not [
+            e
+            for e in instance.logs()
+            if e.get("message", "").startswith("shutdown_timeout reached")
+        ]:
+            self.assertLess(time.monotonic(), deadline, f"no shutdown cap; log={instance.log_path}")
+            self.assertIsNone(instance.proc.poll(), f"exited early; log={instance.log_path}")
+            time.sleep(0.1)
+
+        # The metrics server is still up while the instance lingers.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=linger) as response:
+            self.assertEqual(200, response.status)
+            body = response.read().decode()
+        self.assertIn('syncdirector_locks_left_total{', body)
+        self.assertIn('reason="shutdown_timeout"', body)
+        self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+        self.assertIn(f"token={token}", self.local_file(self.local_lock_path).splitlines())

@@ -1,7 +1,5 @@
 #!/bin/bash
 
-set -x
-
 # This software is released under the Revised BSD License.
 # See LICENSE for details
 #

@@ -9,11 +9,13 @@ import shutil
 import tempfile
 import unittest
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict
 from unittest import mock
 
 import yaml
+from apscheduler.triggers.cron import CronTrigger
 
 from syncdirector.lib import config
 from syncdirector.lib.config import ConfigError, LocalLock, RemoteLock
@@ -377,6 +379,20 @@ class ConfigTest(unittest.TestCase):
             ],
             [actual.lock_key(lock) for lock in actual.jobs[0].locks],
         )
+
+    def test_cron_day_of_week_numbering(self):
+        # As the cron_schedule comment states: APScheduler's day-of-week 0 is Monday, not Sunday.
+        wednesday = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        for expr, expected in (
+            ("0 0 * * 0", datetime(2026, 12, 28, tzinfo=timezone.utc)),
+            ("0 0 * * 6", datetime(2026, 12, 27, tzinfo=timezone.utc)),
+            ("0 0 * * sun", datetime(2026, 12, 27, tzinfo=timezone.utc)),
+        ):
+            with self.subTest(msg=expr):
+                c = base_config()
+                c["cron_schedule"] = expr
+                trigger = CronTrigger.from_crontab(self.validate(c).cron_schedule, timezone.utc)
+                self.assertEqual(expected, trigger.get_next_fire_time(None, wednesday))
 
     def test_local_host_defaults_to_lowercased_fqdn(self):
         with mock.patch.object(config.socket, "getfqdn", return_value="Inst.Example.COM"):

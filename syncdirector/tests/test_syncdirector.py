@@ -254,6 +254,42 @@ class JobTest(SyncDirectorTestBase):
             self.assertIn(f"token={self.token(logs)}\n", self.lock_file())
             self.assertEqual(1, self.locks_left("j2", "unknown_outcome"))
 
+    def test_exception_outside_a_lock_attempt_and_an_action(self):
+        sd = self.make([self.job("j1", [f"touch {self.path('m1')}"])])
+        with mock.patch.object(sd, "run_actions", side_effect=RuntimeError("injected")):
+            outcome, logs = self.run_job(sd)
+        self.assertEqual(JobOutcome.EXCEPTION, outcome)
+        self.assertFalse(os.path.exists(self.path("m1")))
+        self.assertEqual("", self.lock_file())
+        self.assertEqual(1, self.jobs_total("j1", JobOutcome.EXCEPTION))
+        logged = [e for e in logs if e.get("event") == "exception in job"]
+        self.assertTrue(logged[0].get("exc_info"))
+        self.assertIn("job end", [e["event"] for e in logs])
+
+    def test_signal_before_start_up_finished(self):
+        # run() registers the handlers in this process, the main thread.
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        sd = self.make([self.job("j1", [f"touch {self.path('m1')}"])])
+        real_take_pid_file = sd.take_pid_file
+
+        def take_pid_file():
+            taken = real_take_pid_file()
+            self.addCleanup(os.close, sd.pid_fd)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return taken
+
+        with capture_logs() as logs, mock.patch.object(
+            sd, "take_pid_file", side_effect=take_pid_file
+        ), mock.patch.object(sd, "start_metrics") as start_metrics:
+            self.assertEqual(0, sd.run())
+        start_metrics.assert_not_called()
+        self.assertIsNone(sd.scheduler)
+        self.assertIn(
+            "shutdown requested before start-up finished; nothing to stop",
+            [e["event"] for e in logs],
+        )
+
     def test_shutdown_between_actions(self):
         sd = self.make([self.job("j1", [f"touch {self.path('m1')}", f"touch {self.path('m2')}"])])
         real_run = sd.action_runner.run
@@ -404,11 +440,18 @@ class JobTest(SyncDirectorTestBase):
 class LifecycleTest(SyncDirectorTestBase):
     """Each instance runs as a separate OS process, to receive real signals."""
 
-    def start(self, jobs, run_once: bool = True, dry_run: bool = False, **kwargs) -> InstanceProcess:
+    def start(
+        self,
+        jobs,
+        run_once: bool = True,
+        dry_run: bool = False,
+        extra_env: Optional[Dict[str, str]] = None,
+        **kwargs,
+    ) -> InstanceProcess:
         config_path = write_config(self.path("config.yaml"), self.app_config(jobs, **kwargs))
         instance = InstanceProcess(
             config_path, self.path(f"instance-{uuid.uuid4().hex[:8]}.log"), run_once=run_once,
-            dry_run=dry_run,
+            dry_run=dry_run, extra_env=extra_env,
         )
         self.addCleanup(instance.kill)
         return instance
@@ -439,6 +482,50 @@ class LifecycleTest(SyncDirectorTestBase):
     def test_run_once_exits_1_on_failure(self):
         instance = self.start([self.job("j1", ["exit 1"])])
         self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+
+    def test_invalid_env_vars(self):
+        for name, extra_env in (
+            ("a value that is not 0 or 1", {config.DRYRUN_ENV_VAR_KEY: "true"}),
+            ("an unknown name", {f"{config.ENV_VAR_PREFIX}_DRY_RUN": "1"}),
+        ):
+            with self.subTest(msg=name):
+                marker = self.path(f"m-{uuid.uuid4().hex[:8]}")
+                instance = self.start([self.job("j1", [f"touch {marker}"])], extra_env=extra_env)
+                self.assertNotEqual(0, instance.wait(PROCESS_TIMEOUT))
+                self.assertEqual(1, len(instance.messages("invalid env vars")))
+                self.assertEqual([], instance.messages("job start"))
+                self.assertFalse(os.path.exists(marker))
+
+    def test_shutdown_during_a_lock_wait_releases_earlier_locks(self):
+        held = LockFileContents(
+            token="other",
+            instance_id="other",
+            job_id="j1",
+            hostname="other",
+            pid=1,
+            acquired_at="2026-01-01T00:00:00+00:00",
+            mode="run",
+        ).render()
+        with open(self.path("l2"), "w") as fh:
+            fh.write(held + "\n")
+        # Lock key order acquires l1 before waiting on l2.
+        instance = self.start(
+            [
+                self.job(
+                    "j1",
+                    [f"touch {self.path('m1')}"],
+                    [self.lock("l2", acquire_timeout=600), self.lock("l1")],
+                )
+            ]
+        )
+        instance.wait_for_log("waiting for lock", lock_path=self.path("l2"))
+        self.assertIn("token=", self.lock_file("l1"))
+        instance.signal(signal.SIGTERM)
+        self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+        self.assertEqual("shutdown", instance.messages("job end")[0]["outcome"])
+        self.assertEqual("", self.lock_file("l1"))
+        self.assertEqual(held + "\n", self.lock_file("l2"))
+        self.assertFalse(os.path.exists(self.path("m1")))
 
     def test_kill_on_shutdown_with_children(self):
         instance = self.start([self.job("j1", ["sh -c 'sleep 600 & sleep 600'"])])

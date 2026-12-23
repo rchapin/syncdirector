@@ -315,8 +315,12 @@ class IntegrationTestUtils(object):
         return retval
 
     @staticmethod
-    def write_app_config(test_configs: dict[str, str], app_config: Dict[str, Any]) -> str:
-        output_path = os.path.join(test_configs["config_dir"], test_configs["config_file"])
+    def write_app_config(
+        test_configs: dict[str, str], app_config: Dict[str, Any], file_name: Optional[str] = None
+    ) -> str:
+        output_path = os.path.join(
+            test_configs["config_dir"], file_name or test_configs["config_file"]
+        )
         IntegrationTestUtils.write_yaml_file(output_path, app_config)
         return output_path
 
