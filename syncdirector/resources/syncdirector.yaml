@@ -66,7 +66,7 @@ jobs:
         host: backup01
         # Absolute and normalized (no trailing /, //, ., or ..), not /, and no '. The basename must
         # not end in .mutex or .tmp, and the parent directory must already exist. Not nested
-        # under another lock path in this config, and no two locks in the job have the same lock
+        # under another lock path on the same lock host in this config, and no two locks in the job have the same lock
         # host and path. Every instance must refer to a given lock by the same lock host and path
         # (see "Multiple locks per job").
         path: /var/lib/syncdirector/locks/backup01
