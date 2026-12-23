@@ -1,135 +1,86 @@
-from prometheus_client import Counter, Gauge, Histogram, start_http_server
-
-from syncdirector.lib.logging import Logger
+from prometheus_client import Counter, Gauge, Histogram
 
 PREFIX = "syncdirector"
 
-RUNS_COMPLETED = Counter(
-    f"{PREFIX}_runs_completed", "Number of runs completed", labelnames=["rsync_id"]
+DURATION_BUCKETS = (
+    0.01,
+    0.1,
+    0.5,
+    1,
+    10,
+    30,
+    60,
+    300,
+    600,
+    1800,
+    3600,
+    7200,
+    14400,
+    28800,
 )
 
-ACTION_EXECUTION_ERR = Counter(
-    f"{PREFIX}_action_exec_err",
-    "Number of action execution errors",
-    labelnames=["rsync_id", "job_id", "action_id"],
+WAIT_BUCKETS = DURATION_BUCKETS + (86400, 172800, 604800, 1209600)
+
+LOCK_LABELS = ["instance_id", "job_id", "lock_host", "lock_path"]
+
+JOBS = Counter(
+    f"{PREFIX}_jobs_total",
+    "Jobs ended, by outcome",
+    labelnames=["instance_id", "job_id", "outcome"],
 )
 
 JOB_DURATION = Histogram(
-    name=f"{PREFIX}_job_duration_seconds",
-    documentation="Duration of job in seconds",
-    labelnames=["rsync_id", "job_id"],
-    buckets=(
-        0.01,
-        0.1,
-        0.5,
-        1,
-        10,
-        30,
-        60,
-        300,
-        600,
-        1800,
-        3600,
-        7200,
-        14400,
-        28800,
-    ),
+    f"{PREFIX}_job_duration_seconds",
+    "Duration of a job, whatever its outcome",
+    labelnames=["instance_id", "job_id"],
+    buckets=DURATION_BUCKETS,
 )
 
-JOB_SKIPPED_FOR_BLOCK_TIMEOUT_COUNTER = Counter(
-    f"{PREFIX}_job_skipped_for_block_timeout",
-    "Number of times a job is skipped because a block timedout",
-    labelnames=["rsync_id", "job_id"],
+ACTION_FAILURES = Counter(
+    f"{PREFIX}_action_failures_total",
+    "Actions failed, by reason",
+    labelnames=["instance_id", "job_id", "action_id", "reason"],
 )
 
-JOB_ABORTED_FOR_FAILED_ACTION_ERR = Counter(
-    f"{PREFIX}_job_aborted_for_failed_action_err",
-    "Number of times a job is aborted because of a failed command",
-    labelnames=["rsync_id", "job_id", "action_id"],
+ACTION_RUNNING_SINCE = Gauge(
+    f"{PREFIX}_action_running_since_seconds",
+    "Start time, in Unix seconds, of the running action",
+    labelnames=["instance_id", "job_id", "action_id"],
 )
 
-JOB_ABORTED_FOR_EXCEPTION_ERR = Counter(
-    f"{PREFIX}_job_aborted_for_exception_err",
-    "Number of times a job is aborted because of an exception thrown by running the command",
-    labelnames=["rsync_id", "job_id", "action_id"],
+LOCK_WAIT = Histogram(
+    f"{PREFIX}_lock_wait_seconds",
+    "Time from a lock's first acquire attempt to acquiring it or giving up",
+    labelnames=LOCK_LABELS,
+    buckets=WAIT_BUCKETS,
 )
 
-BLOCKED_COUNTER = Counter(
-    f"{PREFIX}_blocked", "Number of times a job is blocked", labelnames=["rsync_id", "job_id"]
+LOCK_ATTEMPTS = Counter(
+    f"{PREFIX}_lock_attempts_total",
+    "Acquire and release attempts, by result",
+    labelnames=LOCK_LABELS + ["op", "result"],
 )
 
-BLOCKED_DURATION = Histogram(
-    f"{PREFIX}_blocked_seconds",
-    "Time blocked in seconds",
-    labelnames=["rsync_id", "job_id"],
-    buckets=(
-        0.01,
-        0.1,
-        0.5,
-        1,
-        10,
-        30,
-        60,
-        300,
-        600,
-        1800,
-        3600,
-        7200,
-        14400,
-        28800,
-        86400,
-        172800,
-        604800,
-        1209600,
-    ),
+LOCK_WAITS_TIMED_OUT = Counter(
+    f"{PREFIX}_lock_waits_timed_out_total",
+    "Lock waits that reached acquire_timeout",
+    labelnames=LOCK_LABELS,
 )
 
-BLOCK_FILE_ERR = Counter(
-    f"{PREFIX}_block_file_err",
-    "Number of block file errors",
-    labelnames=["rsync_id", "job_id"],
+RELEASES_GIVEN_UP = Counter(
+    f"{PREFIX}_releases_given_up_total",
+    "Releases given up, by reason",
+    labelnames=LOCK_LABELS + ["reason"],
 )
 
-LOCK_FILES = Gauge(
-    f"{PREFIX}_lock_files",
-    "Number of currently existing lock files",
-    labelnames=["rsync_id", "job_id"],
+LOCKS_LEFT = Counter(
+    f"{PREFIX}_locks_left_total",
+    "Locks left for a person, by reason",
+    labelnames=LOCK_LABELS + ["reason"],
 )
 
-PID_FILE_ERR = Counter(
-    f"{PREFIX}_pid_file_err",
-    "Number of pid file errors",
-    labelnames=["rsync_id"],
+TICKS_SKIPPED = Counter(
+    f"{PREFIX}_ticks_skipped_total",
+    "Ticks skipped, by reason",
+    labelnames=["instance_id", "reason"],
 )
-
-PATH = "/metrics"
-
-
-class Metrics(object):
-    def __init__(self, logger: Logger, addr: str, port: str) -> None:
-        self.logger = logger.bind(address=addr, port=port)
-        self.addr = addr
-        self.port = port
-        self.thread = None
-        self.running = False
-
-    def start(self):
-        if not self.running:
-            self.running = True
-            # start_http_server binds and listens before it returns, so the server is up here.
-            self.prometheus_httpd, self.prometheus_thread = start_http_server(
-                port=int(self.port), addr=self.addr
-            )
-            self.logger.info("metrics server started", path=PATH)
-        else:
-            self.logger.info("Metrics http server already running")
-
-    def stop(self):
-        if self.running:
-            self.prometheus_httpd.shutdown()
-            self.prometheus_httpd.server_close()
-            self.prometheus_thread.join()
-            self.running = False
-            self.logger.info("Metrics http server stopped")
-        else:
-            self.logger.info("Metrics http is not running")

@@ -27,6 +27,6 @@ class Utils(object):
             cmd, shell=True, timeout=timeout_seconds, capture_output=True, executable="/bin/bash"
         )
 
-        stdout = result.stdout.decode("ascii").strip()
-        stderr = result.stderr.decode("ascii").strip()
+        stdout = result.stdout.decode("utf-8", errors="replace").strip()
+        stderr = result.stderr.decode("utf-8", errors="replace").strip()
         return result.returncode, stdout, stderr

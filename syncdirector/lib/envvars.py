@@ -14,6 +14,6 @@ class EnvVars(object):
     def get_env_vars(prefix: str) -> Dict:
         retval = {}
         for k, v in os.environ.items():
-            if prefix in k:
+            if k.startswith(prefix):
                 retval[k] = v
         return retval

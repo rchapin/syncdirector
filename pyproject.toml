@@ -40,6 +40,9 @@ exclude = [
     "deployment*",
 ]
 
+[tool.setuptools.package-data]
+syncdirector = ["lockscripts/*.sh"]
+
 [tool.black]
 line-length = 100
 

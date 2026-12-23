@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import Enum
 from pathlib import Path
 from typing import Callable, List, Set, Tuple
 
@@ -18,9 +19,15 @@ import psutil
 from syncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
 from syncdirector.integration_tests.metrics_scraper import MetricsScraper, MetricsScraperCfg
 from syncdirector.lib import logging
-from syncdirector.lib.config import JobType
 
 DOCKER_SSH_WAIT_TIME = 1
+
+
+class DataLocation(Enum):
+    """Where a test's synced data is checked: the test host, or the target container."""
+
+    LOCAL = "local"
+    REMOTE = "remote"
 
 
 @dataclass
@@ -39,8 +46,8 @@ class ExpectedDir(object):
 
 
 class ExpectedData(object):
-    def __init__(self, job_type: JobType):
-        self.job_type = job_type
+    def __init__(self, location: DataLocation):
+        self.location = location
         self.files: List[ExpectedFile] = []
         self.dirs: List[ExpectedDir] = []
 
@@ -68,21 +75,21 @@ class ITBase(unittest.TestCase):
         self.metrics_scraper = MetricsScraper(metrics_scraper_cfg, self.logger)
         self.metrics_scraper.start()
 
-    def get_default_test_data(self, job_type: JobType) -> Tuple[ExpectedData, str]:
-        expected_data = ExpectedData(job_type)
+    def get_default_test_data(self, location: DataLocation) -> Tuple[ExpectedData, str]:
+        expected_data = ExpectedData(location)
         source_data_dir = os.path.join(self.test_configs["test_data_dir"], "d1")
         f1_bytes = IntegrationTestUtils.create_test_file(source_data_dir, "f1.txt", 256)
         f1_expected_path = None
 
-        match job_type:
-            case JobType.LOCAL:
+        match location:
+            case DataLocation.LOCAL:
                 f1_expected_path = os.path.join(
                     os.path.sep, self.test_configs["test_local_sync_target_dir"], "d1", "f1.txt"
                 )
-            case JobType.REMOTE:
+            case DataLocation.REMOTE:
                 f1_expected_path = os.path.join("/data/d1/", "f1.txt")
             case _:
-                self.fail(f"unknown JobType; job_type={job_type}")
+                self.fail(f"unknown DataLocation; location={location}")
 
         expected_data.files.append(ExpectedFile(path=f1_expected_path, bytes=f1_bytes))
         return expected_data, source_data_dir
@@ -162,13 +169,13 @@ class ITBase(unittest.TestCase):
     def validate_post_conditions(self, expected_data: ExpectedData) -> None:
         self.logger.info("Validating post conditions")
 
-        match expected_data.job_type:
-            case JobType.LOCAL:
+        match expected_data.location:
+            case DataLocation.LOCAL:
                 self.validate_local_post_conditions(expected_data)
-            case JobType.REMOTE:
+            case DataLocation.REMOTE:
                 self.validate_remote_post_conditions(expected_data)
             case _:
-                self.fail(f"unknown JobType; job_type={expected_data.job_type}")
+                self.fail(f"unknown DataLocation; location={expected_data.location}")
 
     def validate_local_post_conditions(self, expected_data: ExpectedData) -> None:
         def get_file_size(expected_file: ExpectedFile) -> Tuple[bool, int]:
@@ -198,7 +205,7 @@ class ITBase(unittest.TestCase):
             def run_cmd(cmd: str) -> List[str]:
                 retval: List[str] = []
                 if conn:
-                    result = conn.run(cmd, warn=True, hide=True)
+                    result = conn.run(cmd, warn=True, hide=True, in_stream=False)
                     if result.ok:
                         for line in result.stdout.strip().split("\n"):
                             if line != "":
@@ -209,7 +216,9 @@ class ITBase(unittest.TestCase):
 
             def get_file_size(expected_file: ExpectedFile) -> Tuple[bool, int]:
                 if conn:
-                    result = conn.run(f"stat -c '%s' {expected_file.path}", warn=True, hide=True)
+                    result = conn.run(
+                        f"stat -c '%s' {expected_file.path}", warn=True, hide=True, in_stream=False
+                    )
                     if result.ok:
                         return True, int(result.stdout.strip())
                 return False, 0

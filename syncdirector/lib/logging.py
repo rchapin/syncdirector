@@ -6,6 +6,7 @@
 
 import io
 import logging
+import re
 import sys
 from datetime import datetime
 from typing import Any, Union
@@ -92,31 +93,42 @@ def get_logger(
     return structlog.get_logger(name)
 
 
+LINE_END = re.compile(r"[\r\n]")
+
+
 class LogStreamer(io.TextIOBase):
-    """A file-like object that redirects writes to a logger."""
+    """A file-like object that logs each line written to it."""
+
+    # A partial line this long is logged, so that output with no line end cannot grow the buffer
+    # without limit.
+    MAX_LINE = 64 * 1024
 
     def __init__(self, logger: Logger, component: str):
         self.logger = logger.bind(component=component)
         self.buffer = ""
 
     def write(self, message: str) -> int:
-        # Sub-processes often stream in chunks, not full lines so we buffer until we see a newline.
+        # Sub-processes stream in chunks, not full lines, so we buffer until we see a line end. A
+        # line also ends at \r, so that progress output is logged as it arrives.
         self.buffer += message
-        if "\n" in self.buffer:
-            lines = self.buffer.split("\n")
-
-            # Log all complete lines
-            for line in lines[:-1]:
-                clean_line = line.strip()
-                if clean_line:
-                    # This triggers the JSON output with all of the provided metadata.
-                    self.logger.info(clean_line)
-
-            # Keep the partial line for the next write
-            self.buffer = lines[-1]
+        lines = LINE_END.split(self.buffer)
+        for line in lines[:-1]:
+            self._log(line)
+        rest = lines[-1]
+        while len(rest) >= self.MAX_LINE:
+            self._log(rest[: self.MAX_LINE])
+            rest = rest[self.MAX_LINE :]
+        self.buffer = rest
         return len(message)
 
     def flush(self):
-        if self.buffer.strip():
-            self.logger.info(self.buffer.strip())
-            self.buffer = ""
+        self._log(self.buffer)
+        self.buffer = ""
+
+    def _log(self, line: str) -> None:
+        # Only trailing whitespace is stripped, so that a command's indentation is kept. Empty
+        # lines are not logged, so \r\n logs one line.
+        line = line.rstrip()
+        if line:
+            self.logger.info(line)
+

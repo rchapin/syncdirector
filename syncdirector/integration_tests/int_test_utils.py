@@ -9,17 +9,14 @@ import random
 import socket
 import string
 import time
-from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 import docker
 import paramiko
 import yaml
-from dataclass_wizard import JSONWizard
 from fabric import Config, Connection
 
-from syncdirector.lib.config import JobType
 from syncdirector.lib.envvars import EnvVars
 from syncdirector.lib.logging import Logger
 
@@ -43,116 +40,34 @@ class ContainerType(Enum):
         return f"{self.value}_address"
 
 
-@dataclass
-class RemoteHost(JSONWizard):
-    user: str
-    host: str
-    port: str
-    private_key_path: str
-
-
-@dataclass
-class LockFile(JSONWizard):
-    type: str
-    path: str
-
-
-@dataclass
-class RemoteLockFile(LockFile, RemoteHost):
-    pass
-
-
-@dataclass
-class BlocksOn(JSONWizard):
-    class _(JSONWizard.Meta):
-        key_transform_with_dump = "SNAKE"
-
-    type: str
-    path: str
-    wait_time: int
-    timeout: Optional[int] = None
-
-
-@dataclass
-class BlocksOnRemote(BlocksOn, RemoteHost):
-    pass
-
-
-@dataclass
-class Action(JSONWizard):
-    class _(JSONWizard.Meta):
-        key_transform_with_dump = "SNAKE"
-
-    action: str
-    id: str
-
-
-@dataclass
-class SyncAction(Action):
-    source: str
-    dest: str
-    opts: List[str]
-
-
-@dataclass
-class CommandAction(Action):
-    command: str
-    args: Optional[List[str]] = None
-
-
-@dataclass
-class Job(JSONWizard):
-    class _(JSONWizard.Meta):
-        key_transform_with_dump = "SNAKE"
-
-    id: str
-    type: str
-    lock_files: List[LockFile]
-    actions: Sequence[Action] | None = None
-    blocks_on: List[BlocksOn] | None = None
-
-
-@dataclass
-class JobRemote(Job, RemoteHost):
-    pass
-
-
-@dataclass
-class Metrics(JSONWizard):
-    class _(JSONWizard.Meta):
-        key_transform_with_dump = "SNAKE"
-
-    addr: Optional[str] = None
-    port: Optional[str] = None
-
-
-@dataclass
-class AppConfigs(JSONWizard):
-    class _(JSONWizard.Meta):
-        key_transform_with_dump = "SNAKE"
-
-    rsync_id: str
-    cron_schedule: str
-    pid_file_dir: str
-    jobs: Sequence[Job]
-    metrics: Optional[Metrics] = None
-
-
-TEST_CONF_NAMED_TUPLE = "TestConfigs"
 ENV_VAR_PREFIX = "SYNCDIRECTORINTTEST"
 WAIT_FOR_DOCKER_SSH_SLEEP_TIME = 1
 CONTAINER_SSH_PORT = 22
 SETUP_HINT = "run `./run-tests.sh --setup-only` to set up the test environment"
-RSYNC_ID_DEFAULT = "test_rsync"
+INSTANCE_ID_DEFAULT = "test-instance"
+
+
+def lock(path: str, host: Optional[str] = None, **kwargs) -> Dict[str, Any]:
+    """A lock config; local unless host names a hosts entry."""
+    retval: Dict[str, Any] = dict(type="local", path=path)
+    if host is not None:
+        retval.update(type="remote", host=host)
+    retval.update(
+        acquire_wait_time=1, acquire_timeout=30, release_wait_time=1, release_timeout=10
+    )
+    retval.update(kwargs)
+    return retval
+
+
+def action(action_id: str, local_command: str) -> Dict[str, Any]:
+    return dict(id=action_id, local_command=local_command)
+
+
+def job(job_id: str, locks: List[Dict[str, Any]], actions: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return dict(id=job_id, locks=locks, actions=actions)
 
 
 class IntegrationTestUtils(object):
-
-    @staticmethod
-    def build_base_config(configs):
-        retval = {}
-        retval["pid_file_dir"] = configs.pid_dir
-        return retval
 
     @staticmethod
     def create_test_file(output_dir, file_name, num_chars) -> int:
@@ -225,6 +140,15 @@ class IntegrationTestUtils(object):
         return None
 
     @staticmethod
+    def fetch_host_key(address: str) -> paramiko.PKey:
+        transport = paramiko.Transport((address, CONTAINER_SSH_PORT))
+        try:
+            transport.start_client()
+            return transport.get_remote_server_key()
+        finally:
+            transport.close()
+
+    @staticmethod
     def write_known_hosts(test_configs: dict[str, str], home_dir: str) -> str:
         """
         Writes `home_dir/.ssh/known_hosts` with the host key of each running container, fetched
@@ -233,12 +157,7 @@ class IntegrationTestUtils(object):
         host_keys = paramiko.HostKeys()
         for container_type in ContainerType:
             address = test_configs[container_type.address_key]
-            transport = paramiko.Transport((address, CONTAINER_SSH_PORT))
-            try:
-                transport.start_client()
-                key = transport.get_remote_server_key()
-            finally:
-                transport.close()
+            key = IntegrationTestUtils.fetch_host_key(address)
             host_keys.add(address, key.get_name(), key)
 
         ssh_dir = os.path.join(home_dir, ".ssh")
@@ -249,91 +168,13 @@ class IntegrationTestUtils(object):
 
     @staticmethod
     def is_docker_container_running(container_name, docker_client):
-        container = None
-        is_running = False
-
-        containers = docker_client.containers.list(filters={"name": container_name})
-        if len(containers) > 0:
-            container = containers[0]
-            if container.status == "running":
-                is_running = True
-
-        return container, is_running
-
-    @staticmethod
-    def get_app_configs(
-        test_configs: dict[str, str], job_type: JobType, rsync_id: str | None = None
-    ) -> AppConfigs:
-        # Always add overriding metrics configs for the listening port so that we do not collide
-        # with an instance that might be running on the developer workstation.
-        match job_type:
-            case JobType.LOCAL:
-                retval = IntegrationTestUtils._get_local_app_configs(
-                    test_configs, job_type, rsync_id
-                )
-                retval.metrics = Metrics(port=test_configs["metrics_scraper_target_port"])
-                return retval
-
-            case JobType.REMOTE:
-                retval = IntegrationTestUtils._get_remote_app_configs(
-                    test_configs, job_type, rsync_id
-                )
-                retval.metrics = Metrics(port=test_configs["metrics_scraper_target_port"])
-                return retval
-            case _:
-                self.fail(f"unknown JobType; job_type={job_type}")
-
-    @staticmethod
-    def _get_local_app_configs(
-        test_configs: dict[str, str], job_type: JobType, rsync_id: str | None = None
-    ) -> AppConfigs:
-        return AppConfigs(
-            rsync_id=rsync_id if rsync_id is not None else RSYNC_ID_DEFAULT,
-            cron_schedule="* * * * *",
-            pid_file_dir=test_configs["pid_dir"],
-            jobs=[
-                Job(
-                    id="local_to_local",
-                    type="local",
-                    lock_files=[
-                        LockFile(
-                            type="local",
-                            path=os.path.join(test_configs["lock_dir"], "lock_file"),
-                        ),
-                    ],
-                    actions=None,
-                    blocks_on=None,
-                )
-            ],
-        )
-
-    @staticmethod
-    def _get_remote_app_configs(
-        test_configs: dict[str, str], job_type: JobType, rsync_id: str | None = None
-    ) -> AppConfigs:
-        return AppConfigs(
-            rsync_id=rsync_id if rsync_id is not None else RSYNC_ID_DEFAULT,
-            cron_schedule="* * * * *",
-            pid_file_dir=test_configs["pid_dir"],
-            jobs=[
-                JobRemote(
-                    id="local_to_container",
-                    type="remote",
-                    user="root",
-                    host=test_configs[ContainerType.TARGET.address_key],
-                    port=str(CONTAINER_SSH_PORT),
-                    private_key_path=test_configs["ssh_identity_file"],
-                    lock_files=[
-                        LockFile(
-                            type="local",
-                            path=os.path.join(test_configs["lock_dir"], "lock_file"),
-                        ),
-                    ],
-                    actions=None,
-                    blocks_on=None,
-                )
-            ],
-        )
+        # By exact name: the containers.list name filter also matches names that contain it,
+        # such as remote2 for remote.
+        try:
+            container = docker_client.containers.get(container_name)
+        except docker.errors.NotFound:
+            return None, False
+        return container, container.status == "running"
 
     @staticmethod
     def get_test_configs(logger: Logger) -> dict[str, str]:
@@ -361,30 +202,6 @@ class IntegrationTestUtils(object):
         IntegrationTestUtils.stop_docker_containers(logger, configs, client)
         IntegrationTestUtils.start_docker_containers(logger, configs, client)
         client.close()
-
-    @staticmethod
-    def remove_nulls_from_dict(d):
-        retval = {}
-        for k, v in d.items():
-            if isinstance(v, dict):
-                sub_dict = IntegrationTestUtils.remove_nulls_from_dict(v)
-                if sub_dict is not None:
-                    retval[k] = sub_dict
-            elif isinstance(v, list):
-                clean_list = []
-                for e in v:
-                    if isinstance(e, dict):
-                        sub_dict = IntegrationTestUtils.remove_nulls_from_dict(e)
-                        if sub_dict is not None:
-                            clean_list.append(sub_dict)
-                    elif e is not None:
-                        clean_list.append(e)
-                if len(clean_list) > 0:
-                    retval[k] = clean_list
-            elif v is not None:
-                retval[k] = v
-
-        return retval
 
     @staticmethod
     def set_env_vars(env_vars: dict) -> None:
@@ -465,11 +282,55 @@ class IntegrationTestUtils(object):
                 time.sleep(WAIT_FOR_DOCKER_SSH_SLEEP_TIME)
 
     @staticmethod
-    def write_app_configs(test_configs, app_configs: AppConfigs):
-        c = app_configs.to_dict(skip_defaults=True)
-        c = IntegrationTestUtils.remove_nulls_from_dict(c)
+    def host_entry(test_configs: dict[str, str], container_type: ContainerType) -> Dict[str, Any]:
+        return dict(
+            user="root",
+            address=test_configs[container_type.address_key],
+            port=CONTAINER_SSH_PORT,
+            private_ssh_key=test_configs["ssh_identity_file"],
+        )
+
+    @staticmethod
+    def app_config(
+        test_configs: dict[str, str],
+        jobs: List[Dict[str, Any]],
+        hosts: Optional[Dict[str, Any]] = None,
+        instance_id: str = INSTANCE_ID_DEFAULT,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """
+        A config with the metrics server on the scraper's target port, so that it does not collide
+        with an instance on the developer workstation, and no linger, so that a run-once instance
+        exits as soon as its tick ends.
+        """
+        retval: Dict[str, Any] = dict(
+            instance_id=instance_id,
+            cron_schedule="* * * * *",
+            pid_file_dir=test_configs["pid_dir"],
+            metrics=dict(port=int(test_configs["metrics_scraper_target_port"]), linger=0),
+            hosts=hosts or {},
+            jobs=jobs,
+        )
+        retval.update(kwargs)
+        return retval
+
+    @staticmethod
+    def write_app_config(test_configs: dict[str, str], app_config: Dict[str, Any]) -> str:
         output_path = os.path.join(test_configs["config_dir"], test_configs["config_file"])
-        IntegrationTestUtils.write_yaml_file(output_path, c)
+        IntegrationTestUtils.write_yaml_file(output_path, app_config)
+        return output_path
+
+    @staticmethod
+    def ssh_command(test_configs: dict[str, str], home_dir: str) -> str:
+        """
+        The ssh command an action uses to reach a container. ssh finds ~/.ssh from the passwd
+        entry, not HOME, so the instance's known_hosts is named explicitly.
+        """
+        known_hosts = os.path.join(home_dir, ".ssh", "known_hosts")
+        return (
+            f"ssh -p {CONTAINER_SSH_PORT} -i {test_configs['ssh_identity_file']} "
+            f"-o UserKnownHostsFile={known_hosts} -o StrictHostKeyChecking=yes -o BatchMode=yes"
+        )
 
     @staticmethod
     def write_yaml_file(output_path, data):

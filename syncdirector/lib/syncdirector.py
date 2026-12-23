@@ -4,649 +4,403 @@
 # Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
 # All rights reserved.
 
-import multiprocessing
+import fcntl
 import os
-import queue
-import sys
+import signal
+import stat
+import threading
 import time
-import traceback
-from datetime import datetime, timedelta
-from enum import Enum
-from importlib.metadata import PackageNotFoundError, version
-from threading import Event, Thread
-from typing import Dict, List, Tuple
+import uuid
+from types import FrameType
+from typing import Dict, List, Optional
 
 from apscheduler import events
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fabric import Connection
+from prometheus_client import start_http_server
 
 import syncdirector.lib.config as cfg
 import syncdirector.lib.metrics as metrics
-from syncdirector.lib.command import Command
-from syncdirector.lib.enums import RunResult
+from syncdirector.lib.actions import ActionRunner, ActionStatus, group_alive
+from syncdirector.lib.config import AppConfig, EnvSettings, JobConfig
+from syncdirector.lib.enums import JobOutcome
+from syncdirector.lib.lock_runner import LocalRunner, LockRunner, Op, RemoteRunner
+from syncdirector.lib.locks import JobLocks, Lock
 from syncdirector.lib.logging import Logger
-from syncdirector.lib.pidfile import PidFileLocal, PidFileRemote
-from syncdirector.lib.rsync import Rsync
+
+RUNONCE_JOB_ID = "runonce"
+CRON_JOB_ID = "cron"
+WAIT_LOOP_INTERVAL = 0.1
 
 
-class LockFileAction(Enum):
-    DELETE = "delete"
-    WRITE = "write"
+class SyncDirector:
+    """
+    One instance: its scheduler, its ticks, and the jobs in each tick. The main thread runs the
+    lifecycle in run(); ticks run in the scheduler's worker threads.
+    """
 
+    def __init__(self, logger: Logger, env: EnvSettings, config: AppConfig) -> None:
+        self.logger = logger.bind(instance_id=config.instance_id)
+        self.env = env
+        self.config = config
+        self.run_once = env.run_once or env.dry_run
+        self.mode = "dry-run" if env.dry_run else "run"
 
-class SyncDirector(Thread):
+        # The job thread waits on it, so that a shutdown interrupts a lock wait. The main thread
+        # only polls it with is_set(): set(), clear(), and wait() take the event's non-reentrant
+        # lock, and a signal handler that set() it while the main thread held that lock would
+        # deadlock.
+        self.shutdown = threading.Event()
+        # A plain boolean, written only by the SIGHUP handler and the main thread, with no lock: a
+        # signal handler must not block on a lock the main thread holds, and an attribute read or
+        # write cannot be interrupted partway. Do not replace it with an Event or a locked
+        # wrapper.
+        self.tick_requested = False
+        # Set by the scheduler listener when the run-once tick ends; a plain boolean for the same
+        # reason.
+        self.tick_ended = False
 
-    JOB_ID_RUNONCE = "runonce"
+        # Taken with acquire(blocking=False), so that a cron tick and a SIGHUP tick, in different
+        # worker threads, cannot both run.
+        self.tick_lock = threading.Lock()
+        self.outcomes: List[JobOutcome] = []
+        # The locks of the job running now, read by the main thread at the shutdown cap.
+        self.job_locks: Optional[JobLocks] = None
 
-    METRICS_DEFAULT_ADDR = "0.0.0.0"
-    METRICS_DEFAULT_PORT = "9090"
-
-    PID_FILE_DIR_DEFAULT = "/etc/syncdirector"
-
-    SUB_PROCESS_JOIN_SECONDS = float(5)
-
-    def __init__(self, logger: Logger, env_vars: Dict):
-        Thread.__init__(self)
-        # Reference to the subprocess in which we will run the actual rsync command
-        self.process = None
-        self.metrics = None
-        self.pid_file = None
-        self.scheduled_job_running = False
-        self.version = SyncDirector.__get_app_version()
-
-        """
-        The shutdown_flag is a threading event object that indicates whether the thread should be
-        terminated.
-        """
-        self.shutdown_flag = Event()
-        # An event object to be used for interruptable "sleeping".
-        self.wait_event = Event()
-
-        if cfg.CONFIG_ENV_VAR_KEY not in env_vars:
-            raise Exception(
-                "Required env var defining path to config file is not defined; "
-                f"export {cfg.CONFIG_ENV_VAR_KEY} pointing to path of a valid config file"
-            )
-        self.config_file_path = env_vars[cfg.CONFIG_ENV_VAR_KEY]
-        self.dryrun = (
-            True
-            if cfg.DRYRUN_ENV_VAR_KEY in env_vars and env_vars[cfg.DRYRUN_ENV_VAR_KEY] == "1"
-            else False
+        self.action_runner = ActionRunner(
+            self.logger, config.instance_id, config.kill_grace, self.shutdown
         )
-        self.runonce = (
-            True
-            if cfg.RUNONCE_ENV_VAR_KEY in env_vars and env_vars[cfg.RUNONCE_ENV_VAR_KEY] == "1"
-            else False
+        self.remote_runners: Dict[str, RemoteRunner] = {}
+        self.local_runner = LocalRunner()
+        self.scheduler: Optional[BackgroundScheduler] = None
+        self.metrics_server = None
+        self.pid_fd: Optional[int] = None
+
+    # Signal handlers ----------------------------------------------------------
+
+    def handle_shutdown_signal(self, signal_number: int, _frame: Optional[FrameType]) -> None:
+        # Python runs a handler in the main thread, between two bytecodes of whatever it was
+        # running, so a handler only sets the shutdown event; only the second signal does more.
+        try:
+            if self.shutdown.is_set():
+                self.exit_now()
+            self.shutdown.set()
+        except Exception as e:
+            self.logger.exception("exception in signal handler", exception=e)
+
+    def handle_sighup(self, _signal_number: int, _frame: Optional[FrameType]) -> None:
+        try:
+            self.tick_requested = True
+        except Exception as e:
+            self.logger.exception("exception in signal handler", exception=e)
+
+    def exit_now(self) -> None:
+        """The second SIGTERM or SIGINT: kill a running action's group and exit, leaving locks."""
+        proc = self.action_runner.proc
+        # Once the leader is reaped and the group is empty, the pgid may belong to an unrelated
+        # process group, so only a recorded Popen whose group may still have members is killed.
+        if proc is not None and (proc.returncode is None or group_alive(proc.pid)):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        os._exit(1)
+
+    # Lifecycle ----------------------------------------------------------------
+
+    def run(self) -> int:
+        """Runs the instance until it shuts down, or its run-once tick ends. Returns the exit code."""
+        signal.signal(signal.SIGTERM, self.handle_shutdown_signal)
+        signal.signal(signal.SIGINT, self.handle_shutdown_signal)
+        signal.signal(signal.SIGHUP, self.handle_sighup)
+
+        self.logger.info(
+            "starting",
+            mode=self.mode,
+            run_once=self.run_once,
+            local_host=self.config.local_host,
+            shutdown_timeout=cfg.SHUTDOWN_TIMEOUT,
+            kill_grace=self.config.kill_grace,
+            metrics_linger=self.config.metrics.linger,
         )
+        for name in self.config.unused_hosts():
+            self.logger.warning("hosts entry is not used by any lock", host_entry=name)
 
-        # TODO: validate configs
-        self.configs = cfg.Config.load_configs(self.config_file_path)
-        self.rsync_id = self.configs["rsync_id"]
-        self.logger = logger.bind(rsync_id=self.rsync_id, version=self.version)
+        if not self.take_pid_file():
+            return 1
 
-        self.pid = os.getpid()
-        pid_filename = SyncDirector.__get_pid_file_name(self.rsync_id)
-        pid_file_dir = (
-            self.configs["pid_file_dir"]
-            if "pid_file_dir" in self.configs
-            else SyncDirector.PID_FILE_DIR_DEFAULT
+        if self.shutdown.is_set():
+            self.logger.info("shutdown requested before start-up finished; nothing to stop")
+            return 0
+
+        if not self.start_metrics():
+            return 1
+
+        self.start_scheduler()
+        self.wait()
+
+        if not self.shutdown.is_set():
+            # The run-once tick has ended.
+            self.finish()
+            return self.run_once_exit_code()
+
+        shutdown_at = time.monotonic()
+        self.logger.info("shutting down", shutdown_timeout=cfg.SHUTDOWN_TIMEOUT)
+        while self.tick_lock.locked() and time.monotonic() - shutdown_at < cfg.SHUTDOWN_TIMEOUT:
+            if self.tick_requested:
+                self.tick_requested = False
+                self.logger.info("SIGHUP ignored during shutdown")
+            time.sleep(WAIT_LOOP_INTERVAL)
+        if self.tick_lock.locked():
+            self.shutdown_cap()
+        self.finish()
+        return self.run_once_exit_code() if self.run_once else 0
+
+    def take_pid_file(self) -> bool:
+        path = os.path.join(
+            self.config.pid_file_dir, f"syncdirector-{self.config.instance_id}.pid"
         )
-        pid_path = os.path.join(pid_file_dir, pid_filename)
-        self.pid_file = PidFileLocal(logger=self.logger, pid=self.pid, path=pid_path)
-        if not self.pid_file.write():
-            self.logger.error("unable to write pidfile, shutting down", pid_path=pid_path)
-            metrics.PID_FILE_ERR.labels(self.rsync_id).inc()
-            self.shutdown()
-            return
-        self.logger = self.logger.bind(pid=self.pid)
-
-        self.scheduler = BackgroundScheduler()
-        self.scheduler.add_listener(self.__event_listener)
-        self.cron_schedule = self.configs["cron_schedule"]
-
-    def __block(self, logger: Logger, job_id: str, blocks_on_conf: dict) -> bool:
-        """
-        Block execution of the job is there is a blocks_on configuration for the job and if the
-        block condition is satisfied.
-
-        If there is a blocks_on configuration for the job and there is a block file, this thread
-        will spin-lock based on the wait and timeout configurations in the blocks_on configuration.
-        If there is no timeout, it will block until the block indefinitely condition is removed.  If
-        there is a timeout and the block condition is not removed it will return False, to indicate
-        that the job is still blocked and we should not continue processing the job.
-
-        Args:
-            job_id (str): The job id for which we are blocking
-            blocks_on_conf (dict): The blocks_on configs for the job
-
-        Returns:
-            bool: Whether or not we should continue processing the job, or if the job execution should be terminated.
-        """
-        for block in blocks_on_conf:
-            # Only continue blocking if we do not get shutdown while attempting to process the
-            # blocks.
-            timeout_threshold = None
-            timeout = None
-            if "timeout" in block:
-                timeout = timedelta(seconds=int(block["timeout"]))
-                timeout_threshold = datetime.now() + timeout
-
-            while True and self.is_shutdown() == False:
-                # Get the type and see if we are blocked.
-                blocks_on_type = cfg.BlocksOnType.get_enum_value_from_string(block["type"])
-                logger = logger.bind(blocks_on_conf=block)
-                blocked = False
-
-                match blocks_on_type:
-                    case cfg.BlocksOnType.LOCAL:
-                        blocked = SyncDirector.__is_blocked_local(block, logger)
-                    case cfg.BlocksOnType.REMOTE:
-                        blocked = SyncDirector.__is_blocked_remote(
-                            self.rsync_id, job_id, block, logger
-                        )
-                    case _:
-                        logger.fatal("Unknown blocks_on type")
-                        sys.exit(1)
-
-                if not blocked:
-                    logger.info("block has been satisfied")
-                    break
-
-                if blocked:
-                    # Have we timedout?
-                    if timeout_threshold and timeout:
-                        timeout_delta = datetime.now() - timeout_threshold
-                        if timeout_delta.total_seconds() > timeout.total_seconds():
-                            logger.info("block has timedout")
-                            return False
-
-                    wait_time = block["wait_time"]
-                    logger.info("job is blocked")
-                    metrics.BLOCKED_COUNTER.labels(self.rsync_id, job_id).inc()
-                    self.__interruptable_wait(wait_time)
-
-        # Once all blocks have been satisfied or if there are no blocks configured just return True
-        # so as not to block job processing.
+        logger = self.logger.bind(pid_file=path)
+        try:
+            # Not truncated: another live instance's pid must be left as it is. O_NONBLOCK keeps a
+            # FIFO at the path from blocking the open.
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644)
+        except OSError as e:
+            logger.error("cannot open pid file", exception=str(e))
+            return False
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                logger.error("pid file is not a regular file")
+                os.close(fd)
+                return False
+            # The kernel drops the flock however the process dies, so a pid file left by a crash,
+            # or holding a pid now used by another process, does not stop the next start.
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logger.error("another instance with this instance_id is running")
+            os.close(fd)
+            return False
+        except OSError as e:
+            logger.error("cannot lock pid file", exception=str(e))
+            os.close(fd)
+            return False
+        # The pid file is never deleted: a start that opened it just before it was deleted would
+        # lock the deleted file while another start locked a new one.
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode())
+        self.pid_fd = fd
+        logger.info("pid file taken")
         return True
 
-    def __event_listener(self, event):
-        def list_jobs():
-            for job in self.scheduler.get_jobs():
-                self.logger.info(
-                    "scheduled for next run",
-                    apscheduler_job_id=job.id,
-                    next_run=job.next_run_time.isoformat(),
-                )
+    def start_metrics(self) -> bool:
+        addr, port = self.config.metrics.addr, self.config.metrics.port
+        try:
+            # Binds and listens before it returns.
+            self.metrics_server, _ = start_http_server(port=port, addr=addr)
+        except OSError as e:
+            self.logger.error(f"metrics port bind failed: {addr}:{port} {e.strerror or e}")
+            return False
+        self.logger.info("metrics server started", address=addr, port=port)
+        return True
 
-        if self.runonce and event.code == events.EVENT_JOB_EXECUTED:
-            self.logger.info("runonce job finished, exiting")
-            if not self.is_shutdown():
-                self.shutdown()
-                return
-
-        if event.code == events.EVENT_JOB_ADDED:
-            self.logger.info("scheduler event: EVENT_JOB_ADDED")
-            list_jobs()
-
-        if event.code == events.EVENT_JOB_EXECUTED and event.job_id == SyncDirector.JOB_ID_RUNONCE:
-            self.logger.info("runonce job finished")
-            list_jobs()
-
-    def __exec_job(self):
-        self.logger.info("exec_job starting")
-        if self.scheduled_job_running:
-            self.logger.warning("Unable to execute multiple jobs simultaneously, exiting exec_job")
-            return
-        self.scheduled_job_running = True
-
-        for job in self.configs["jobs"]:
-            if self.is_shutdown():
-                self.logger.info("We have been shutdown, exiting jobs execution loop")
-                break
-            with metrics.JOB_DURATION.labels(self.rsync_id, job["id"]).time():
-                self.__run_job(job)
-
-        self.scheduled_job_running = False
-        self.logger.info("exec_job finished")
-        metrics.RUNS_COMPLETED.labels(self.rsync_id).inc()
-
-    @staticmethod
-    def __exec_process_command(
-        logger: Logger, result_queue: multiprocessing.Queue, command: str, args: List[str]
-    ) -> None:
-        cmd = Command(logger, result_queue, command, args)
-        cmd.run()
-
-    @staticmethod
-    def __exec_process_rsync(
-        logger: Logger, result_queue: multiprocessing.Queue, job: Dict, sync: Dict
-    ) -> None:
-        user = job["user"] if "user" in job else None
-        host = job["host"] if "host" in job else None
-        port = job["port"] if "port" in job else None
-        private_key_path = job["private_key_path"] if "private_key_path" in job else None
-
-        # TODO: this can get removed once we validate and clean-up the configs on start-up.
-        job_type = cfg.JobType[job["type"].upper()]
-        rsync = Rsync(logger, result_queue, job_type, sync, user, host, port, private_key_path)
-        rsync.run()
-
-    @staticmethod
-    def __get_connection(config: Dict) -> Connection:
-        retval = None
-
-        port = config["port"] if "port" in config else "22"
-        if "private_key_path" in config:
-            retval = Connection(
-                host=config["host"],
-                user=config["user"],
-                port=port,
-                connect_kwargs=dict(key_filename=config["private_key_path"]),
-            )
+    def start_scheduler(self) -> None:
+        # A tick that fires late still runs, and several missed ticks become one.
+        self.scheduler = BackgroundScheduler(
+            job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1)
+        )
+        self.scheduler.add_listener(self.on_max_instances, events.EVENT_JOB_MAX_INSTANCES)
+        self.scheduler.add_listener(self.on_missed, events.EVENT_JOB_MISSED)
+        self.scheduler.add_listener(
+            self.on_job_done, events.EVENT_JOB_EXECUTED | events.EVENT_JOB_ERROR
+        )
+        if self.run_once:
+            self.scheduler.add_job(self.tick, id=RUNONCE_JOB_ID)
         else:
-            retval = Connection(
-                host=config["host"],
-                user=config["user"],
-                port=port,
-            )
-
-        return retval
-
-    @staticmethod
-    def __get_pid_file_name(id: str) -> str:
-        return f"syncdirector-{id}.pid"
-
-    def __get_process_command(
-        self, logger: Logger, action: Dict
-    ) -> Tuple[multiprocessing.Process, multiprocessing.Queue]:
-        result_queue = multiprocessing.Queue()
-        args = action["args"] if "args" in action else None
-        process = multiprocessing.Process(
-            target=SyncDirector.__exec_process_command,
-            args=(
-                logger,
-                result_queue,
-                action["command"],
-                args,
-            ),
-        )
-        return process, result_queue
-
-    def __get_process_rsync(
-        self, logger: Logger, job: Dict, action: Dict
-    ) -> Tuple[multiprocessing.Process, multiprocessing.Queue]:
-        result_queue = multiprocessing.Queue()
-        sync = {
-            "source": action["source"],
-            "dest": action["dest"],
-            "opts": action["opts"],
-        }
-        process = multiprocessing.Process(
-            target=SyncDirector.__exec_process_rsync,
-            args=(
-                logger,
-                result_queue,
-                job,
-                sync,
-            ),
-        )
-        return process, result_queue
-
-    @staticmethod
-    def __get_app_version() -> str:
-        retval = "unknown"
-        try:
-            retval = version("syncdirector")
-        except PackageNotFoundError:
-            # If we cannot glean the version we will simply continue "unknown".
-            pass
-        return retval
-
-    @staticmethod
-    def __is_blocked_local(blocks_on_conf: Dict, logger: Logger) -> bool:
-        path = blocks_on_conf["path"]
-        if os.path.exists(path):
-            block_file_pid = None
-            with open(path, "r") as fh:
-                block_file_pid = fh.read().strip()
-            logger.info(
-                "local block file exists",
-                block_file_pid=block_file_pid,
-            )
-            return True
-
-        return False
-
-    def __interruptable_wait(self, wait_time: int) -> None:
-        self.logger.info("interruptable wait_event waiting", wait_time=wait_time)
-        was_set = self.wait_event.wait(timeout=wait_time)
-        self.logger.info("wait_event complete", was_interrupted=was_set)
-        self.wait_event.clear()
-
-    def __interrupt_wait(self) -> None:
-        if self.wait_event is None:
-            self.logger.info("interrupt_wait: no current wait_event to interrupt")
-            return
-        if self.wait_event is not None:
-            self.logger.info("interrupt_wait: calling set() to interrupt wait_event")
-            self.wait_event.set()
-
-    @staticmethod
-    def __is_blocked_remote(rsync_id: str, job_id: str, blocks_on_conf: Dict, logger: Logger):
-        retval = False
-        conn = None
-        try:
-            conn = SyncDirector.__get_connection(blocks_on_conf)
-            path = blocks_on_conf["path"]
-
-            # Does the block file exist?
-            result = conn.run(f"ls {path}", warn=True, hide=True)
-            if result.ok == True:
-                """
-                The file does exist.  Read the contents of it to get the pid of the process that is
-                still running to enrich the log message.
-                """
-                retval = True
-                result = conn.run(f"cat {path}", warn=True, hide=True)
-                if result.ok == False:
-                    logger.error(
-                        "unable to read the contents of remote block file",
-                        stdout=result.stdout,
-                        stderr=result.stdout,
-                    )
-                    metrics.BLOCK_FILE_ERR.labels(rsync_id, job_id).inc()
-                else:
-                    block_file_pid = result.stdout.strip()
-                    logger.info(
-                        "remote block file exists",
-                        block_file_pid=block_file_pid,
-                    )
-        except Exception as e:
-            logger.error("checking for remote block", exception=e)
-            metrics.BLOCK_FILE_ERR.labels(rsync_id, job_id).inc()
-            traceback.print_exc()
-        finally:
-            if conn is not None:
-                conn.close()
-        return retval
-
-    def __lock_files(
-        self, logger: Logger, job_id: str, lock_files: List[Dict], lock_file_action: LockFileAction
-    ) -> None:
-        for lock_file in lock_files:
-            lock_file_type = cfg.LockFileType.get_enum_value_from_string(lock_file["type"])
-            file_path = lock_file["path"]
-            logger = logger.bind(lock_file=lock_file, lock_file_action=lock_file_action)
-            conn = None
-
-            # A 'lock file' is nothing more than a file that contains the pid of the process that
-            # 'owns' the lock file, so we use the existing PidFile implementation which encapsulates
-            # all of that logic.
-            pid_file = None
-            try:
-                match lock_file_type:
-                    case cfg.LockFileType.LOCAL:
-                        pid_file = PidFileLocal(logger=logger, pid=self.pid, path=file_path)
-                    case cfg.LockFileType.REMOTE:
-                        conn = SyncDirector.__get_connection(lock_file)
-                        pid_file = PidFileRemote(
-                            logger=logger, pid=self.pid, path=file_path, conn=conn
-                        )
-                    case _:
-                        logger.fatal("Unknown lock_file.type")
-                        sys.exit(1)
-
-                match lock_file_action:
-                    case LockFileAction.DELETE:
-                        if pid_file.delete() is not True:
-                            logger.fatal("unable to delete lock file")
-                            sys.exit(1)
-                        metrics.LOCK_FILES.labels(self.rsync_id, job_id).dec()
-                    case LockFileAction.WRITE:
-                        if pid_file.write() is not True:
-                            self.logger.fatal("unable to write lock file")
-                            metrics.PID_FILE_ERR.labels(self.rsync_id).inc()
-                            sys.exit(1)
-                        metrics.LOCK_FILES.labels(self.rsync_id, job_id).inc()
-                        pass
-                    case _:
-                        logger.fatal("Unknown lock_file_action")
-                        sys.exit(1)
-
-            except Exception as e:
-                logger.fatal("writing lock file", exception=e)
-                sys.exit(1)
-            finally:
-                if conn is not None:
-                    conn.close()
-
-    def __run_job(self, job):
-        job_id = job["id"]
-        logger = self.logger.bind(job_id=job_id, job_type=job["type"])
-
-        if "blocks_on" in job:
-            with metrics.BLOCKED_DURATION.labels(self.rsync_id, job["id"]).time():
-                continue_processing_job = self.__block(logger, job_id, job["blocks_on"])
-                if not continue_processing_job:
-                    logger.info("block condition was not removed, not continuing processing job")
-                    metrics.JOB_SKIPPED_FOR_BLOCK_TIMEOUT_COUNTER.labels(
-                        self.rsync_id, job_id
-                    ).inc()
-                    return
-
-        # Write lock files in a try block so that we can ensure to delete them.
-        has_lock_files = True if "lock_files" in job else False
-        try:
-            if has_lock_files:
-                self.__lock_files(logger, job["id"], job["lock_files"], LockFileAction.WRITE)
-
-            logger.info("Executing actions for job")
-            if "actions" not in job:
-                raise Exception(f"no actions defined in job; job={job}")
-
-            for action in job["actions"]:
-                action_id = action["id"]
-                logger = logger.bind(action=action["action"], action_id=action_id)
-                if self.is_shutdown():
-                    logger.info("We have been shutdown, exiting __run_job, action execution loop")
-                    break
-
-                # We run the action commands in a separate process altogether so that we can kill it
-                # if we need to.
-                result_queue = None
-                match action["action"]:
-                    case "sync":
-                        self.process, result_queue = self.__get_process_rsync(logger, job, action)
-                    case "command":
-                        self.process, result_queue = self.__get_process_command(logger, action)
-                    case _:
-                        logger.fatal("Unknown acton", action=action)
-                        sys.exit(1)
-
-                try:
-                    self.process.start()
-
-                    # We MUST read from queue BEFORE joining to avoid deadlock. If the child process
-                    # writes to the queue and the pipe buffer fills, it will block forever if we do
-                    # not consume from the queue first.  Because we do not know how long the process
-                    # will take and do not want to impose an arbitrary timeout we will poll the
-                    # queue with a short timeout so we can detect if the process exits without
-                    # sending a message, while still waiting as long as needed for the result.
-                    result_msg = None
-                    if result_queue:
-                        while self.process.is_alive():
-                            try:
-                                result_msg = result_queue.get(block=True, timeout=1.0)
-                                # We received a message, exit the loop polling the queue.
-                                break
-                            except queue.Empty:
-                                # If the queue is empty only continue looping if the process is
-                                # still alive.
-                                if not self.process.is_alive():
-                                    break
-                                # Process still running, continue waiting . . . .
-                                continue
-                            except Exception as e:
-                                logger.error("reading from result queue failed", exception=e)
-                                metrics.ACTION_EXECUTION_ERR.labels(
-                                    self.rsync_id, job_id, action_id
-                                ).inc()
-                                break
-
-                        # Process exited, try one final non-blocking read in case message arrived
-                        # just as process was exiting.
-                        if result_msg is None and not result_queue.empty():
-                            try:
-                                result_msg = result_queue.get(block=False)
-                            except Exception as e:
-                                logger.error("reading from result queue failed", exception=e)
-                                metrics.JOB_ABORTED_FOR_FAILED_ACTION_ERR.labels(
-                                    self.rsync_id, job_id, action_id
-                                ).inc()
-                                return
-
-                    # Now it's safe to join since we've consumed the queue
-                    self.process.join()
-
-                    if self.process.exitcode != 0:
-                        logger.error("Process failed", exit_code=self.process.exitcode)
-                        metrics.JOB_ABORTED_FOR_FAILED_ACTION_ERR.labels(
-                            self.rsync_id, job_id, action_id
-                        ).inc()
-                        return
-
-                    if not result_msg:
-                        logger.error("reading from result queue failed, no result_msg")
-                        metrics.JOB_ABORTED_FOR_FAILED_ACTION_ERR.labels(
-                            self.rsync_id, job_id, action_id
-                        ).inc()
-                        return
-
-                    # Process the result message.
-                    if result_msg:
-                        run_result = result_msg[0]
-                        if run_result == RunResult.FAIL:
-                            result = result_msg[1]
-                            logger.error(
-                                "action failed, exiting job",
-                                result_stdout=result.stdout.strip(),
-                                result_stderr=result.stderr.strip(),
-                                result_return_code=result.return_code,
-                                result=result_msg,
-                            )
-                            metrics.JOB_ABORTED_FOR_FAILED_ACTION_ERR.labels(
-                                self.rsync_id, job_id, action_id
-                            ).inc()
-                            return
-                        logger.info("action succeeded", result=result_msg)
-
-                except Exception as e:
-                    err_type = type(e).__name__
-                    err_msg = str(e)
-                    logger.error("running job", error_type=err_type, err_msg=err_msg)
-                    metrics.JOB_ABORTED_FOR_EXCEPTION_ERR.labels(
-                        self.rsync_id, job_id, action_id
-                    ).inc()
-                    return
-                finally:
-                    self.process.close()
-                    self.process = None
-
-        finally:
-            if has_lock_files:
-                self.__lock_files(logger, job["id"], job["lock_files"], LockFileAction.DELETE)
-
-    def __schedule_cron_job(self):
-        self.logger.info("Scheduling cron job", schedule=self.cron_schedule)
-        self.scheduler.add_job(
-            func=self.__exec_job, trigger=CronTrigger.from_crontab(self.cron_schedule)
-        )
-
-    def __start_metrics(self) -> None:
-        addr = SyncDirector.METRICS_DEFAULT_ADDR
-        port = SyncDirector.METRICS_DEFAULT_PORT
-        if "metrics" in self.configs:
-            metrics_configs = self.configs["metrics"]
-            if "addr" in metrics_configs:
-                addr = metrics_configs["addr"]
-            if "port" in metrics_configs:
-                port = metrics_configs["port"]
-
-        self.metrics = metrics.Metrics(logger=self.logger, addr=addr, port=port)
-        self.metrics.start()
-
-    # ##########################################################################
-    # Public methods and funcs
-
-    def is_shutdown(self):
-        return self.shutdown_flag.is_set()
-
-    def run(self):
-        if self.is_shutdown():
-            return
-
-        self.__start_metrics()
-        self.scheduler.start()
-        if self.runonce:
-            self.schedule_runonce_job()
-        else:
-            self.__schedule_cron_job()
-
-        """
-        Loop indefinitely until we are shutdown.  Once shutdown we execute the cleanup/shutdown code
-        below and exit.
-        """
-        while not self.is_shutdown():
-            time.sleep(0.5)
-
-        # Kill any running sub-processes.
-        if self.process is not None:
-            try:
-                if self.process.is_alive():
-                    self.logger.info("killing rsync process", process=self.process)
-                    self.process.kill()
-                    self.process.join(SyncDirector.SUB_PROCESS_JOIN_SECONDS)
-            except Exception as e:
-                self.logger.warning("terminating process", exception=e)
-
-        # Stop the scheduler.
-        if self.scheduler.running:
-            current_jobs = self.scheduler.get_jobs()
-            self.logger.info("Shutting down scheduler", current_jobs=current_jobs)
-            try:
-                self.scheduler.shutdown(wait=False)
-            except Exception as e:
-                self.logger.info("Caught exception shutting down the scheduler", exception=e)
-
-        self.logger.info("SyncDirector exiting run")
-
-    def schedule_runonce_job(self):
-        if not self.scheduled_job_running:
-            self.logger.info("Scheduling a runonce job")
             self.scheduler.add_job(
-                max_instances=1, id=SyncDirector.JOB_ID_RUNONCE, func=self.__exec_job
+                self.tick, CronTrigger.from_crontab(self.config.cron_schedule), id=CRON_JOB_ID
             )
+        self.scheduler.start()
+        self.logger.info("scheduler started", cron_schedule=self.config.cron_schedule)
 
-    def shutdown(self):
-        self.logger.info("Shutting down")
-        self.shutdown_flag.set()
-        self.__interrupt_wait()
+    def wait(self) -> None:
+        """The main thread's wait loop, until a shutdown or the end of the run-once tick."""
+        while not self.shutdown.is_set():
+            if self.run_once and self.tick_ended:
+                return
+            if self.tick_requested:
+                self.tick_requested = False
+                if self.run_once:
+                    self.logger.info("SIGHUP ignored in run-once mode")
+                elif self.shutdown.is_set():
+                    self.logger.info("SIGHUP ignored during shutdown")
+                else:
+                    self.logger.info("running a tick on SIGHUP")
+                    # In a worker thread, so that the main thread stays free to enforce
+                    # shutdown_timeout.
+                    self.scheduler.add_job(self.tick)
+            time.sleep(WAIT_LOOP_INTERVAL)
 
-        max_checks = 5
-        num_checks = 0
-        while self.scheduled_job_running == True:
-            if num_checks >= max_checks:
-                self.logger.error(
-                    f"exceeded max_checks while waiting for scheduled job to finish; max_checks={max_checks}"
+    def shutdown_cap(self) -> None:
+        """shutdown_timeout was reached with the tick still running: leave its locks and exit."""
+        job_locks = self.job_locks
+        if job_locks is not None:
+            for state in job_locks.unfinished():
+                if state.in_progress == Op.RELEASE:
+                    # That attempt may already have removed the lock file.
+                    status = "release in progress"
+                elif state.in_progress == Op.ACQUIRE:
+                    # That attempt may yet write the run's token.
+                    status = "acquire in progress"
+                else:
+                    status = "not released"
+                job_locks.lock_logger(state).error(
+                    f"shutdown_timeout reached; lock {status}, left for a person"
                 )
-                break
-            self.logger.info("Waiting for scheduled job to finish")
-            time.sleep(1)
-            num_checks += 1
+                metrics.LOCKS_LEFT.labels(
+                    **job_locks.labels(state), reason="shutdown_timeout"
+                ).inc()
+        self.linger()
+        self.stop_metrics()
+        # A normal interpreter exit would join the scheduler's worker threads, and hang on a job
+        # thread blocked in a network call.
+        os._exit(1)
 
-        if self.metrics is not None:
-            self.metrics.stop()
+    def finish(self) -> None:
+        if self.scheduler is not None:
+            self.scheduler.shutdown(wait=False)
+        self.linger()
+        self.stop_metrics()
+        self.logger.info("exiting")
 
-        if self.pid_file is not None:
-            self.pid_file.delete()
+    def linger(self) -> None:
+        # So that a scrape can collect the final counts.
+        self.logger.info("metrics server lingering", seconds=self.config.metrics.linger)
+        time.sleep(self.config.metrics.linger)
+
+    def stop_metrics(self) -> None:
+        if self.metrics_server is not None:
+            self.metrics_server.shutdown()
+            self.metrics_server.server_close()
+            self.metrics_server = None
+
+    def run_once_exit_code(self) -> int:
+        ran_every_job = len(self.outcomes) == len(self.config.jobs)
+        if ran_every_job and all(o == JobOutcome.SUCCEEDED for o in self.outcomes):
+            return 0
+        return 1
+
+    # Scheduler listeners ------------------------------------------------------
+
+    def on_max_instances(self, event) -> None:
+        self.logger.warning("tick skipped: the previous tick is still running")
+        metrics.TICKS_SKIPPED.labels(
+            instance_id=self.config.instance_id, reason="in_progress"
+        ).inc()
+
+    def on_missed(self, event) -> None:
+        self.logger.warning("tick skipped: missed")
+        metrics.TICKS_SKIPPED.labels(instance_id=self.config.instance_id, reason="missed").inc()
+
+    def on_job_done(self, event) -> None:
+        if event.job_id == RUNONCE_JOB_ID:
+            self.tick_ended = True
+
+    # Tick and job -------------------------------------------------------------
+
+    def tick(self) -> None:
+        if not self.tick_lock.acquire(blocking=False):
+            self.logger.warning("tick skipped: another tick is in progress")
+            metrics.TICKS_SKIPPED.labels(
+                instance_id=self.config.instance_id, reason="in_progress"
+            ).inc()
+            return
+        try:
+            self.outcomes = []
+            for job in self.config.jobs:
+                # A failed or skipped job does not stop the next.
+                self.outcomes.append(self.run_job(job))
+        finally:
+            self.tick_lock.release()
+
+    def runner_for(self, lock: Lock) -> LockRunner:
+        if lock.type == "local":
+            return self.local_runner
+        runner = self.remote_runners.get(lock.host)
+        if runner is None:
+            runner = RemoteRunner(self.config.hosts[lock.host], self.config.ssh_key(lock.host))
+            self.remote_runners[lock.host] = runner
+        return runner
+
+    def run_job(self, job: JobConfig) -> JobOutcome:
+        token = str(uuid.uuid4())
+        logger = self.logger.bind(job_id=job.id, token=token)
+        logger.info("job start", mode=self.mode)
+        start = time.monotonic()
+        job_locks = JobLocks(
+            logger=logger,
+            config=self.config,
+            job=job,
+            token=token,
+            mode=self.mode,
+            shutdown=self.shutdown,
+            runner_for=self.runner_for,
+        )
+        self.job_locks = job_locks
+        outcome = JobOutcome.EXCEPTION
+        unknown = False
+        try:
+            outcome = job_locks.acquire_all()
+            if outcome is None:
+                outcome, unknown = self.run_actions(logger, job, token)
+        except Exception as e:
+            # Outside a lock attempt and outside an action, so a bug.
+            logger.exception("exception in job", exception=e)
+            outcome = JobOutcome.EXCEPTION
+        finally:
+            if unknown:
+                # The action may still be running, and releasing would let another instance run
+                # alongside it.
+                for state in job_locks.states:
+                    if state.acquired:
+                        job_locks.lock_logger(state).error(
+                            "action outcome unknown; lock left for a person"
+                        )
+                        metrics.LOCKS_LEFT.labels(
+                            **job_locks.labels(state), reason="unknown_outcome"
+                        ).inc()
+                outcome = JobOutcome.LOCK_LEFT
+            elif job_locks.release_all():
+                outcome = JobOutcome.LOCK_LEFT
+            metrics.JOB_DURATION.labels(self.config.instance_id, job.id).observe(
+                time.monotonic() - start
+            )
+            metrics.JOBS.labels(
+                instance_id=self.config.instance_id, job_id=job.id, outcome=outcome.value
+            ).inc()
+            logger.info("job end", outcome=outcome.value)
+        return outcome
+
+    def run_actions(self, logger: Logger, job: JobConfig, token: str) -> tuple[JobOutcome, bool]:
+        """Returns the job's outcome, and whether an action's outcome is unknown."""
+        for action in job.actions:
+            if self.shutdown.is_set():
+                logger.info("shutdown; not starting the next action", action_id=action.id)
+                return JobOutcome.SHUTDOWN, False
+            command = action.local_command
+            if self.env.dry_run:
+                logger.info("dry-run; not running the action's command", command=command)
+                command = f'echo "syncdirector dry-run {job.id}/{action.id}"'
+            result = self.action_runner.run(job.id, action.id, command, token)
+            if result.status == ActionStatus.UNKNOWN:
+                return JobOutcome.LOCK_LEFT, True
+            if result.status == ActionStatus.SHUTDOWN:
+                return JobOutcome.SHUTDOWN, False
+            if result.status == ActionStatus.FAILED:
+                logger.error(
+                    "action failed; aborting the job",
+                    action_id=action.id,
+                    reason=result.reason,
+                    returncode=result.returncode,
+                )
+                return JobOutcome.ACTION_FAILED, False
+        return JobOutcome.SUCCEEDED, False

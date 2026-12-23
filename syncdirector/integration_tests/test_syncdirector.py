@@ -4,32 +4,34 @@
 # Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
 # All rights reserved.
 
+import fcntl
 import os
+import signal
 import stat
-from datetime import timedelta
+import uuid
+from typing import Any, Dict, List, Optional
 
-import syncdirector.lib.config as cfg
 from syncdirector.integration_tests.int_test_utils import (
-    CONTAINER_SSH_PORT,
-    RSYNC_ID_DEFAULT,
-    BlocksOn,
-    BlocksOnRemote,
-    CommandAction,
     ContainerType,
     IntegrationTestUtils,
-    Job,
-    LockFile,
-    RemoteLockFile,
-    SyncAction,
+    action,
+    job,
+    lock,
 )
-from syncdirector.integration_tests.it_base import ExpectedData, ExpectedDir, ExpectedFile, ITBase
-from syncdirector.integration_tests.metrics_scraper import Metric, MetricsConditions, WaitFor
-from syncdirector.lib.config import JobType
-from syncdirector.lib.envvars import EnvVars
-from syncdirector.lib.syncdirector import SyncDirector
+from syncdirector.integration_tests.it_base import (
+    DataLocation,
+    ExpectedData,
+    ExpectedDir,
+    ExpectedFile,
+)
+from syncdirector.integration_tests.test_lock_scripts_remote import RemoteLockITBase
+from syncdirector.lib.lock_scripts import LockFileContents
+from syncdirector.tests.instance_process import InstanceProcess
 
-RUNONCE_ENV_VAR_KEY = f"{cfg.ENV_VAR_PREFIX}_{cfg.ENV_VAR_RUNONCE}"
-RUNONCE_ENV_VAR = {RUNONCE_ENV_VAR_KEY: "1"}
+# Long enough for a start-up, a job, and a shutdown.
+PROCESS_TIMEOUT = 60
+REMOTE_HOST = "remote"
+REMOTE_LOCK_PATH = "/var/tmp/l1"
 
 TEST_SHELL_SCRIPT = """#!/bin/bash
 df
@@ -37,1015 +39,340 @@ ls -al /var/tmp/
 """
 
 
-class ITSyncDirector(ITBase):
+class ITSyncDirector(RemoteLockITBase):
 
-    def tearDown(self):
-        self.metrics_scraper.shutdown()
-        IntegrationTestUtils.stop_docker_containers(self.logger, self.test_configs)
-
-    def run_syncdirector(self, override_configs: dict[str, str] | None = None) -> SyncDirector:
-        config_path = os.path.join(
-            self.test_configs["config_dir"], self.test_configs["config_file"]
+    def setUp(self):
+        super().setUp()
+        self.ssh = IntegrationTestUtils.ssh_command(self.test_configs, self.home_dir)
+        self.target = self.test_configs[ContainerType.TARGET.address_key]
+        self.local_lock_path = os.path.join(self.test_configs["lock_dir"], "l1")
+        self.pid_file = os.path.join(
+            self.test_configs["pid_dir"], "syncdirector-test-instance.pid"
         )
-        os.environ[cfg.CONFIG_ENV_VAR_KEY] = config_path
-        if override_configs is not None:
-            for k, v in override_configs.items():
-                os.environ[k] = v
 
-        env_vars = EnvVars.get_env_vars(cfg.ENV_VAR_PREFIX)
-        self.logger.info("Starting SyncDirector")
-        syncdirector = SyncDirector(self.logger, env_vars)
-        syncdirector.start()
+    # Helpers ------------------------------------------------------------------
 
-        # Unset any envs so that we do not pollute any following tests
-        if override_configs is not None:
-            for k in override_configs:
-                os.environ.pop(k, None)
+    def hosts(self) -> Dict[str, Any]:
+        return {REMOTE_HOST: IntegrationTestUtils.host_entry(self.test_configs, ContainerType.REMOTE)}
 
-        return syncdirector
+    def start(
+        self, jobs: List[Dict[str, Any]], run_once: bool = True, **kwargs
+    ) -> InstanceProcess:
+        app_config = IntegrationTestUtils.app_config(
+            self.test_configs, jobs, hosts=self.hosts(), **kwargs
+        )
+        config_path = IntegrationTestUtils.write_app_config(self.test_configs, app_config)
+        log_path = os.path.join(
+            self.test_configs["config_dir"], f"instance-{uuid.uuid4().hex[:8]}.log"
+        )
+        instance = InstanceProcess(config_path, log_path, home_dir=self.home_dir, run_once=run_once)
+        self.addCleanup(instance.kill)
+        return instance
 
-    def test_will_shutdown_when_finding_an_existing_pid_file_that_is_not_our_pid(self):
-        """
-        Tests that we will shutdown without executing any commands when we find an existing pid file
-        that does not contain our pid.
-        """
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
+    def rsync_to_target(self, source: str) -> str:
+        return f'rsync -av --delete -e "{self.ssh}" {source} root@{self.target}:/data'
 
-        # Write out the pid file with a pid that will not be the same as the running process.
-        pid_file_name = f"syncdirector-{RSYNC_ID_DEFAULT}.pid"
-        pid_file_path = os.path.join(self.test_configs["pid_dir"], pid_file_name)
-        with open(pid_file_path, "w") as fh:
-            fh.write("1")
+    def rsync_local(self, source: str) -> str:
+        return f"rsync -av --delete {source} {self.test_configs['test_local_sync_target_dir']}"
 
-        # Generate some test data that we will include in the configs but expect NOT to be rsynced.
-        d1 = os.path.join(self.test_configs["test_data_dir"], "d1")
-        IntegrationTestUtils.create_test_file(d1, "f1.txt", 256)
+    def on_target(self, command: str) -> str:
+        return f"{self.ssh} root@{self.target} {command}"
 
-        # We don't expect anything to have been written into the /data dir so we define ExpectedData
-        # specifying the path of the directory we expect to be empty.
-        expected_data = ExpectedData(job_type)
-        expected_data.dirs.append(ExpectedDir(path=os.path.join(os.path.sep, "data")))
+    def holder_contents(self) -> str:
+        return LockFileContents(
+            token="other-token",
+            instance_id="other-instance",
+            job_id="other-job",
+            hostname="other-host",
+            pid=647,
+            acquired_at="2026-01-01T00:00:00+00:00",
+            mode="run",
+        ).render()
 
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job = app_configs.jobs[0]
-        job.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{d1}",
-                source=d1,
-                dest="/data",
-                opts=["-av", "--delete"],
-            )
-        ]
+    def hold_local_lock(self, path: str) -> None:
+        with open(path, "w") as fh:
+            # A trailing newline, as acquire.sh writes, so that HELD is on a line of its own.
+            fh.write(self.holder_contents() + "\n")
 
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
+    def hold_remote_lock(self, path: str) -> None:
+        rc, _ = self.container_shell(
+            ContainerType.REMOTE, f"cat > {path} <<'EOF'\n{self.holder_contents()}\nEOF"
+        )
+        self.assertEqual(0, rc)
 
-        syncdirector = self.run_syncdirector()
-        syncdirector.join(timeout=5.0)
+    def remote_file(self, path: str) -> Optional[str]:
+        rc, out = self.container_shell(ContainerType.REMOTE, f"cat {path}")
+        return out if rc == 0 else None
+
+    def local_file(self, path: str) -> Optional[str]:
+        try:
+            with open(path) as fh:
+                return fh.read()
+        except FileNotFoundError:
+            return None
+
+    def remote_lock(self, **kwargs) -> Dict[str, Any]:
+        return lock(REMOTE_LOCK_PATH, host=REMOTE_HOST, **kwargs)
+
+    def nothing_synced(self) -> ExpectedData:
+        expected_data = ExpectedData(DataLocation.REMOTE)
+        expected_data.dirs.append(ExpectedDir(path="/data"))
+        return expected_data
+
+    # Cases --------------------------------------------------------------------
+
+    def test_does_not_start_while_the_pid_file_is_locked(self):
+        _, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        with open(self.pid_file, "w") as fh:
+            fh.write("1\n")
+        fd = os.open(self.pid_file, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_to_target(source_data_dir))])]
+        )
+        self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+        with open(self.pid_file) as fh:
+            self.assertEqual("1\n", fh.read())
+        self.validate_post_conditions(self.nothing_synced())
+
+    def test_starts_with_a_pid_file_left_by_a_dead_instance(self):
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        # A pid now used by a live process that is not an instance.
+        with open(self.pid_file, "w") as fh:
+            fh.write("1\n")
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_to_target(source_data_dir))])]
+        )
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
-    def test_sync_to_remote_no_blocks(self):
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-
-        # Generate some test data that we will rsync to the docker container, and build a dict that
-        # stores paths and sizes of the files.
-        job_type = JobType.REMOTE
-        expected_data = ExpectedData(job_type)
-
+    def test_sync_to_remote(self):
+        expected_data = ExpectedData(DataLocation.REMOTE)
         d1 = os.path.join(self.test_configs["test_data_dir"], "d1")
         f1_bytes = IntegrationTestUtils.create_test_file(d1, "f1.txt", 256)
-        f1_expected_path = os.path.join("/data/d1/", "f1.txt")
-        expected_data.files.append(ExpectedFile(path=f1_expected_path, bytes=f1_bytes))
-
-        d2 = os.path.join(self.test_configs["test_data_dir"], "d1", "d2")
+        expected_data.files.append(ExpectedFile(path="/data/d1/f1.txt", bytes=f1_bytes))
+        d2 = os.path.join(d1, "d2")
         f2_bytes = IntegrationTestUtils.create_test_file(d2, "f2.txt", 1024)
-        f2_expected_path = os.path.join("/data/d1/d2", "f2.txt")
-        expected_data.files.append(ExpectedFile(path=f2_expected_path, bytes=f2_bytes))
+        expected_data.files.append(ExpectedFile(path="/data/d1/d2/f2.txt", bytes=f2_bytes))
 
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job = app_configs.jobs[0]
-        job.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{d1}",
-                source=d1,
-                dest="/data",
-                opts=["-av", "--delete"],
-            ),
-        ]
-
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-
-        syncdirector = self.run_syncdirector()
-        syncdirector.join(timeout=5.0)
-        self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
-
-    def test_sync_to_local_no_blocks(self):
-        job_type = JobType.LOCAL
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        expected_data, source_data_dir = self.get_default_test_data(job_type)
-
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job = app_configs.jobs[0]
-        job.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of{source_data_dir}",
-                source=source_data_dir,
-                dest=self.test_configs["test_local_sync_target_dir"],
-                opts=["-av", "--delete"],
-            )
-        ]
-
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-
-        syncdirector = self.run_syncdirector()
-        syncdirector.join(timeout=5.0)
-        self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
-
-    def test_waits_for_remote_block_condition_on_another_host(self):
-        """
-        Test that it will wait for a remote block condition on a host other than the host to which
-        we are syncing data.
-        """
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-
-        # Generate some test data that we will rsync to the docker container, and build a dict that
-        # stores paths and sizes of the files.
-        expected_data = ExpectedData(job_type)
-
-        d1 = os.path.join(self.test_configs["test_data_dir"], "d1")
-        f1_bytes = IntegrationTestUtils.create_test_file(d1, "f1.txt", 256)
-        f1_expected_path = os.path.join("/data/d1/", "f1.txt")
-        expected_data.files.append(ExpectedFile(path=f1_expected_path, bytes=f1_bytes))
-
-        remote_block_file_path = os.path.join(os.path.sep, "var", "tmp", "blockfile")
-        conn = None
-        try:
-            conn = IntegrationTestUtils.get_test_docker_conn(
-                self.test_configs, ContainerType.REMOTE
-            )
-            result = conn.run(f'echo "647" > {remote_block_file_path}', warn=True, hide=True)
-            if not result.ok:
-                self.fail("unable to create test lockfile on remote test host")
-
-            app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-            job = app_configs.jobs[0]
-            job.actions = [
-                SyncAction(
-                    action="sync",
-                    id="sync-of-{d1}",
-                    source=d1,
-                    dest="/data",
-                    opts=["-av", "--delete"],
-                ),
-            ]
-            job.blocks_on = [
-                BlocksOnRemote(
-                    type="remote",
-                    path=remote_block_file_path,
-                    wait_time=1,
-                    user="root",
-                    host=self.test_configs[ContainerType.REMOTE.address_key],
-                    port=str(CONTAINER_SSH_PORT),
-                    private_key_path=self.test_configs["ssh_identity_file"],
-                ),
-            ]
-
-            IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            syncdirector = self.run_syncdirector()
-
-            metrics_conditions = MetricsConditions(
-                metrics=[
-                    Metric(
-                        name="syncdirector_blocked_total",
-                        labels={"rsync_id": app_configs.rsync_id, "job_id": "local_to_container"},
-                        value=1.0,
-                    )
-                ]
-            )
-            WaitFor.metrics(
-                logger=self.logger,
-                metrics_scraper=self.metrics_scraper,
-                conditions=metrics_conditions,
-                timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-                poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-            )
-            # Once we see that we have been blocked at least once, remove the lock file and the
-            # syncdirector should continue executing the job.
-            result = conn.run(f"rm {remote_block_file_path}", warn=True, hide=True)
-            if not result.ok:
-                self.fail("unable to remove test lockfile on remote test host")
-
-        except Exception as e:
-            self.fail(f"error occurred setting up block on remote host; e={e}")
-        finally:
-            if conn is not None:
-                conn.close()
-
-        syncdirector.join(timeout=5.0)
-        self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
-
-    def test_waits_for_local_block_condition(self):
-        """
-        Test sync blocking on a local lock file until it is removed.
-        """
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        expected_data, source_data_dir = self.get_default_test_data(job_type)
-
-        # Create a lock file that we should wait until it has been removed before syncing the data.
-        local_block_file_path = os.path.join(
-            os.path.sep, self.test_configs["block_dir"], "blockfile"
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_to_target(d1))])]
         )
-        with open(local_block_file_path, "w") as fh:
-            fh.write("647")
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.validate_post_conditions(expected_data)
 
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job = app_configs.jobs[0]
-        job.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{source_data_dir}",
-                source=source_data_dir,
-                dest="/data",
-                opts=["-av", "--delete"],
-            )
-        ]
-        job.blocks_on = [
-            BlocksOn(
-                type="local",
-                path=local_block_file_path,
-                wait_time=1,
-            ),
-        ]
+    def test_sync_to_local(self):
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.LOCAL)
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_local(source_data_dir))])]
+        )
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.validate_post_conditions(expected_data)
 
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        syncdirector = self.run_syncdirector()
+    def test_waits_for_a_remote_lock_on_another_host(self):
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        self.hold_remote_lock(REMOTE_LOCK_PATH)
+        instance = self.start(
+            [job("j1", [self.remote_lock()], [action("a1", self.rsync_to_target(source_data_dir))])]
+        )
+        instance.wait_for_log("waiting for lock", last_result="HELD")
+        # The holder releases its lock.
+        self.container_shell(ContainerType.REMOTE, f"rm {REMOTE_LOCK_PATH}")
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.validate_post_conditions(expected_data)
+        self.assertIsNone(self.remote_file(REMOTE_LOCK_PATH))
 
-        metrics_conditions = MetricsConditions(
-            metrics=[
-                Metric(
-                    name="syncdirector_blocked_total",
-                    labels={"rsync_id": app_configs.rsync_id, "job_id": "local_to_container"},
-                    value=1.0,
+    def test_waits_for_a_local_lock(self):
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        self.hold_local_lock(self.local_lock_path)
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_to_target(source_data_dir))])]
+        )
+        instance.wait_for_log("waiting for lock", last_result="HELD")
+        os.remove(self.local_lock_path)
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.validate_post_conditions(expected_data)
+
+    def test_waits_for_multiple_locks(self):
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        self.hold_local_lock(self.local_lock_path)
+        self.hold_remote_lock(REMOTE_LOCK_PATH)
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [lock(self.local_lock_path), self.remote_lock()],
+                    [action("a1", self.rsync_to_target(source_data_dir))],
                 )
             ]
         )
-        WaitFor.metrics(
-            logger=self.logger,
-            metrics_scraper=self.metrics_scraper,
-            conditions=metrics_conditions,
-            timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-            poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-        )
-        # Once we see that we have been blocked at least once, remove the lock file and the
-        # syncdirector should continue executing the job.
-        self.logger.info("removing local block file", local_block_file_path=local_block_file_path)
-        os.remove(local_block_file_path)
-
-        syncdirector.join(timeout=5.0)
+        first = instance.wait_for_log("waiting for lock", last_result="HELD")
+        # Lock key order is the same on every instance, so which lock is waited on first is fixed.
+        if first["lock_path"] == self.local_lock_path:
+            os.remove(self.local_lock_path)
+            instance.wait_for_log("waiting for lock", last_result="HELD", lock_path=REMOTE_LOCK_PATH)
+            self.container_shell(ContainerType.REMOTE, f"rm {REMOTE_LOCK_PATH}")
+        else:
+            self.container_shell(ContainerType.REMOTE, f"rm {REMOTE_LOCK_PATH}")
+            instance.wait_for_log(
+                "waiting for lock", last_result="HELD", lock_path=self.local_lock_path
+            )
+            os.remove(self.local_lock_path)
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
-
-    def test_waits_for_multiple_block_conditions(self):
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        expected_data, source_data_dir = self.get_default_test_data(job_type)
-        conn = None
-
-        try:
-            # Create a lock file on the localhost and on the remote host to which we will sync data that
-            # we should wait until they have BOTH been removed before syncing the data.
-            existing_pid = "647"
-            local_block_file_path = os.path.join(
-                os.path.sep, self.test_configs["block_dir"], "blockfile"
-            )
-            with open(local_block_file_path, "w") as fh:
-                fh.write(existing_pid)
-
-            remote_block_file_path = os.path.join(os.path.sep, "var", "tmp", "blockfile")
-            conn = IntegrationTestUtils.get_test_docker_conn(
-                self.test_configs, ContainerType.REMOTE
-            )
-            result = conn.run(
-                f"echo {existing_pid} > {remote_block_file_path}", warn=True, hide=True
-            )
-            if not result.ok:
-                self.fail("unable to create test lockfile on remote test host")
-
-            job_id = "local_to_container_multiple_blocks"
-            app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-            job = app_configs.jobs[0]
-            job.id = job_id
-            job.actions = [
-                SyncAction(
-                    action="sync",
-                    id=f"sync-of-{source_data_dir}",
-                    source=source_data_dir,
-                    dest="/data",
-                    opts=["-av", "--delete"],
-                )
-            ]
-            job.blocks_on = [
-                BlocksOnRemote(
-                    type="remote",
-                    path=remote_block_file_path,
-                    wait_time=1,
-                    user="root",
-                    host=self.test_configs[ContainerType.REMOTE.address_key],
-                    port=str(CONTAINER_SSH_PORT),
-                    private_key_path=self.test_configs["ssh_identity_file"],
-                ),
-                BlocksOn(
-                    path=local_block_file_path,
-                    type="local",
-                    wait_time=1,
-                ),
-            ]
-
-            IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            syncdirector = self.run_syncdirector()
-
-            # Once we see that we have been blocked at least once, remove the remote lock file and then
-            # we should block on the local lock file.
-            metrics_conditions = MetricsConditions(
-                metrics=[
-                    Metric(
-                        name="syncdirector_blocked_total",
-                        labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
-                        value=1.0,
-                    )
-                ]
-            )
-            WaitFor.metrics(
-                logger=self.logger,
-                metrics_scraper=self.metrics_scraper,
-                conditions=metrics_conditions,
-                timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-                poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-            )
-            self.logger.info(
-                "removing remote block file",
-                remote_block_file_path=remote_block_file_path,
-            )
-            result = conn.run(f"rm {remote_block_file_path}", warn=True, hide=True)
-            if not result.ok:
-                self.fail("unable to remove test lockfile on remote test host")
-
-            # Once we see that we have been blocked once more, remove the lock file and the
-            # syncdirector should continue executing the job.
-            metrics_conditions = MetricsConditions(
-                metrics=[
-                    Metric(
-                        name="syncdirector_blocked_total",
-                        labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
-                        value=2.0,
-                    )
-                ]
-            )
-            WaitFor.metrics(
-                logger=self.logger,
-                metrics_scraper=self.metrics_scraper,
-                conditions=metrics_conditions,
-                timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-                poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-            )
-            self.logger.info(
-                "removing local block file",
-                local_block_file_path=local_block_file_path,
-            )
-            os.remove(local_block_file_path)
-
-        except Exception as e:
-            self.fail(f"error occurred setting up block on remote host; e={e}")
-        finally:
-            if conn is not None:
-                conn.close()
-
-        syncdirector.join(timeout=5.0)
-        self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
 
     def test_creates_local_and_remote_lock_files(self):
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-
-        expected_data = ExpectedData(job_type)
-        source_data_dir = os.path.join(self.test_configs["test_data_dir"], "d1")
-        f1_bytes = IntegrationTestUtils.create_test_file(source_data_dir, "f1.txt", 1024 * 1024)
-        f1_expected_path = os.path.join("/data/d1/", "f1.txt")
-        expected_data.files.append(ExpectedFile(path=f1_expected_path, bytes=f1_bytes))
-
-        conn = None
-        try:
-            conn = IntegrationTestUtils.get_test_docker_conn(
-                self.test_configs, ContainerType.REMOTE
-            )
-
-            # Create an app config that will result in the creation of a local and a remote lock
-            # file. We create a "large" test file that we will sync and then throttle the bandwidth
-            # to give us a chance to validate the lock files before the sync finishes.  This test
-            # could be considered a bit of a race condition, but this is the best and least
-            # complicated way that I figured out how to go about it.
-            existing_pid = "647"
-            local_block_file_path = os.path.join(
-                os.path.sep, self.test_configs["block_dir"], "blockfile"
-            )
-
-            local_lock_file_path = os.path.join(
-                os.path.sep, self.test_configs["lock_dir"], "lockfile"
-            )
-            remote_lock_file_path = os.path.join(os.path.sep, "var", "tmp", "lockfile")
-            app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-            job = app_configs.jobs[0]
-            job.id = "local_to_container_multi_lock_files"
-            job.lock_files = [
-                LockFile(
-                    type="local",
-                    path=local_lock_file_path,
-                ),
-                RemoteLockFile(
-                    type="remote",
-                    path=remote_lock_file_path,
-                    user="root",
-                    host=self.test_configs[ContainerType.REMOTE.address_key],
-                    port=str(CONTAINER_SSH_PORT),
-                    private_key_path=self.test_configs["ssh_identity_file"],
-                ),
-            ]
-            job.actions = [
-                SyncAction(
-                    action="sync",
-                    id=f"sync-of-{source_data_dir}",
-                    source=source_data_dir,
-                    dest="/data",
-                    opts=["-av", "--delete", "--bwlimit=2"],
+        go = os.path.join(self.test_configs["test_data_dir"], "go")
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [lock(self.local_lock_path), self.remote_lock()],
+                    [action("a1", f"while [ ! -e {go} ]; do sleep 0.1; done")],
                 )
             ]
-            job.blocks_on = [
-                BlocksOn(
-                    type="local",
-                    path=local_block_file_path,
-                    wait_time=1,
-                ),
-            ]
-
-            IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            syncdirector = self.run_syncdirector()
-
-            # Wait until we see metrics that indicate that we have written two lock files.
-            metrics_conditions = MetricsConditions(
-                metrics=[
-                    Metric(
-                        name="syncdirector_lock_files",
-                        labels={
-                            "rsync_id": app_configs.rsync_id,
-                            "job_id": "local_to_container_multi_lock_files",
-                        },
-                        value=2.0,
-                    )
-                ]
-            )
-            WaitFor.metrics(
-                logger=self.logger,
-                metrics_scraper=self.metrics_scraper,
-                conditions=metrics_conditions,
-                timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-                poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-            )
-            self.logger.info("verified metrics for two lock files")
-
-            # Confirm that both of the lock files exist
-            our_pid = os.getpid()
-            with open(local_lock_file_path, "r") as fh:
-                local_lock_file_pid = fh.read().strip()
-                self.assertEqual(our_pid, int(local_lock_file_pid))
-
-            result = conn.run(f"cat {remote_lock_file_path}", warn=True, hide=True)
-            if not result.ok:
-                self.fail("unable to create test lockfile on remote test host")
-            remote_lock_file_pid = result.stdout
-            remote_lock_file_pid = remote_lock_file_pid.strip()
-            self.assertEqual(our_pid, int(remote_lock_file_pid))
-
-        except Exception as e:
-            self.fail(f"error occurred setting up block on remote host; e={e}")
-        finally:
-            if conn is not None:
-                conn.close()
-
-        syncdirector.shutdown()
-        syncdirector.join(timeout=5.0)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
+        )
+        token = instance.wait_for_log("job start")["token"]
+        instance.wait_for_log("action start")
+        for contents in (self.local_file(self.local_lock_path), self.remote_file(REMOTE_LOCK_PATH)):
+            lines = contents.splitlines()
+            self.assertIn(f"token={token}", lines)
+            self.assertIn("instance_id=test-instance", lines)
+            self.assertIn("job_id=j1", lines)
+            self.assertIn(f"pid={instance.pid}", lines)
+            self.assertIn("mode=run", lines)
+        open(go, "w").close()
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.assertIsNone(self.local_file(self.local_lock_path))
+        self.assertIsNone(self.remote_file(REMOTE_LOCK_PATH))
 
     def test_runs_a_scheduled_job(self):
-        job_id = "local_to_local_runs_via_schedule"
-        job_type = JobType.LOCAL
-        expected_data, source_data_dir = self.get_default_test_data(job_type)
-
-        # Create some more test data in additional directories
-        source_data_dir_d2 = os.path.join(source_data_dir, "d2")
-        source_data_dir_d3 = os.path.join(source_data_dir_d2, "d3")
-        f2_bytes = IntegrationTestUtils.create_test_file(source_data_dir_d3, "f2.txt", 647)
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.LOCAL)
+        d3 = os.path.join(source_data_dir, "d2", "d3")
+        f2_bytes = IntegrationTestUtils.create_test_file(d3, "f2.txt", 647)
         f2_expected_path = os.path.join(
-            os.path.sep, self.test_configs["test_local_sync_target_dir"], "d1", "d2", "d3", "f2.txt"
+            self.test_configs["test_local_sync_target_dir"], "d1", "d2", "d3", "f2.txt"
         )
         expected_data.files.append(ExpectedFile(path=f2_expected_path, bytes=f2_bytes))
 
-        rsync_id = "scheduled_test"
-        app_configs = IntegrationTestUtils.get_app_configs(
-            test_configs=self.test_configs,
-            job_type=job_type,
-            rsync_id=rsync_id,
+        instance = self.start(
+            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_local(source_data_dir))])],
+            run_once=False,
         )
-        job = app_configs.jobs[0]
-        job.id = job_id
-        job.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{source_data_dir}",
-                source=source_data_dir,
-                dest=self.test_configs["test_local_sync_target_dir"],
-                opts=["-av", "--delete"],
-            )
-        ]
-
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        syncdirector = self.run_syncdirector()
-
-        metrics_conditions = MetricsConditions(
-            metrics=[
-                Metric(
-                    name="syncdirector_runs_completed_total",
-                    labels={"rsync_id": rsync_id},
-                    value=1.0,
-                )
-            ]
-        )
-        # Wait for 90 seconds because the cron should run within 60.
-        WaitFor.metrics(
-            logger=self.logger,
-            metrics_scraper=self.metrics_scraper,
-            conditions=metrics_conditions,
-            timeout=timedelta(seconds=90),
-            poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-        )
-
-        syncdirector.shutdown()
-        syncdirector.join(timeout=5.0)
+        # The cron schedule runs every minute.
+        instance.wait_for_log("job end", timeout=90, outcome="succeeded")
+        instance.signal(signal.SIGTERM)
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.validate_post_conditions(expected_data)
 
     def test_runs_multiple_jobs(self):
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        job_type = JobType.LOCAL
-        expected_data = ExpectedData(job_type)
-
-        source_data_dir_data1 = os.path.join(self.test_configs["test_data_dir"], "data1")
-        f1_bytes = IntegrationTestUtils.create_test_file(source_data_dir_data1, "f1.txt", 728)
-        f1_expected_path = os.path.join(
-            self.test_configs["test_local_sync_target_dir"], "data1", "f1.txt"
+        expected_data = ExpectedData(DataLocation.LOCAL)
+        target_dir = self.test_configs["test_local_sync_target_dir"]
+        data1 = os.path.join(self.test_configs["test_data_dir"], "data1")
+        f1_bytes = IntegrationTestUtils.create_test_file(data1, "f1.txt", 728)
+        expected_data.files.append(
+            ExpectedFile(path=os.path.join(target_dir, "data1", "f1.txt"), bytes=f1_bytes)
         )
-        expected_data.files.append(ExpectedFile(path=f1_expected_path, bytes=f1_bytes))
-
-        source_data_dir_data2 = os.path.join(self.test_configs["test_data_dir"], "data2")
-        f2_bytes = IntegrationTestUtils.create_test_file(source_data_dir_data2, "f2.txt", 963)
-        f2_expected_path = os.path.join(
-            self.test_configs["test_local_sync_target_dir"], "data2", "f2.txt"
-        )
-        expected_data.files.append(ExpectedFile(path=f2_expected_path, bytes=f2_bytes))
-
-        rsync_id = "multi_job_test"
-        job_id_1 = "job_id_1"
-        app_configs = IntegrationTestUtils.get_app_configs(
-            test_configs=self.test_configs,
-            job_type=job_type,
-            rsync_id=rsync_id,
-        )
-        job1 = app_configs.jobs[0]
-        job1.id = job_id_1
-        job1.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{source_data_dir_data1}",
-                source=source_data_dir_data1,
-                dest=self.test_configs["test_local_sync_target_dir"],
-                opts=["-av", "--delete"],
-            ),
-        ]
-        job_id_2 = "job_id_2"
-        app_configs.jobs = list(app_configs.jobs)
-        app_configs.jobs.append(
-            Job(
-                id=job_id_2,
-                type="local",
-                lock_files=[
-                    LockFile(
-                        type="local",
-                        path=os.path.join(self.test_configs["lock_dir"], "lock_file_2"),
-                    ),
-                ],
-                actions=[
-                    SyncAction(
-                        action="sync",
-                        id=f"sync-of-{source_data_dir_data2}",
-                        source=source_data_dir_data2,
-                        dest=self.test_configs["test_local_sync_target_dir"],
-                        opts=["-av", "--delete"],
-                    ),
-                ],
-                blocks_on=None,
-            )
+        data2 = os.path.join(self.test_configs["test_data_dir"], "data2")
+        f2_bytes = IntegrationTestUtils.create_test_file(data2, "f2.txt", 963)
+        expected_data.files.append(
+            ExpectedFile(path=os.path.join(target_dir, "data2", "f2.txt"), bytes=f2_bytes)
         )
 
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        syncdirector = self.run_syncdirector()
-        syncdirector.join(timeout=5.0)
+        lock_2 = os.path.join(self.test_configs["lock_dir"], "l2")
+        instance = self.start(
+            [
+                job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_local(data1))]),
+                job("j2", [lock(lock_2)], [action("a1", self.rsync_local(data2))]),
+            ]
+        )
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
+        self.assertEqual(2, len(instance.messages("job end", outcome="succeeded")))
 
-    def test_interruptable_wait(self):
-        """
-        Tests that we can interrupt "sleeps" if/when we need to shutdown.  Run with a configuration
-        that honors a block file that we will never remove and then confirm that we can shutdown and
-        exit the "sleep".  We will use the same underlying implementation to "sleep" in the rest of
-        the code and this is just one code path that execercises the interruptable sleep
-        implementation.
-        """
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        _, source_data_dir = self.get_default_test_data(job_type)
-
-        remote_block_file_path = os.path.join(os.path.sep, "var", "tmp", "blockfile")
-        conn = None
-        try:
-            conn = IntegrationTestUtils.get_test_docker_conn(
-                self.test_configs, ContainerType.REMOTE
-            )
-            result = conn.run(f'echo "647" > {remote_block_file_path}', warn=True, hide=True)
-            if not result.ok:
-                self.fail("unable to create test block file on remote test host")
-
-            app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-            job = app_configs.jobs[0]
-            job.id = "interruptable_wait"
-            job.actions = [
-                SyncAction(
-                    action="sync",
-                    id=f"sync-of-{source_data_dir}",
-                    source=source_data_dir,
-                    dest="/data",
-                    opts=["-av", "--delete"],
-                ),
-            ]
-            # Block and wait without a timeout.
-            job.blocks_on = [
-                BlocksOnRemote(
-                    type="remote",
-                    path=remote_block_file_path,
-                    wait_time=5,
-                    user="root",
-                    host=self.test_configs[ContainerType.REMOTE.address_key],
-                    port=str(CONTAINER_SSH_PORT),
-                    private_key_path=self.test_configs["ssh_identity_file"],
-                ),
-            ]
-
-            IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            syncdirector = self.run_syncdirector()
-
-            metrics_conditions = MetricsConditions(
-                metrics=[
-                    Metric(
-                        name="syncdirector_blocked_total",
-                        labels={"rsync_id": app_configs.rsync_id, "job_id": "interruptable_wait"},
-                        value=1.0,
-                    )
-                ]
-            )
-            WaitFor.metrics(
-                logger=self.logger,
-                metrics_scraper=self.metrics_scraper,
-                conditions=metrics_conditions,
-                timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-                poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-            )
-            # Once we see that we have been blocked at least once, call shutdown.  If it shuts down
-            # the test will fall through and pass.
-            syncdirector.shutdown()
-
-        except Exception as e:
-            self.fail(f"error occurred setting up block on remote host; e={e}")
-        finally:
-            if conn is not None:
-                conn.close()
-
-        syncdirector.join(timeout=5.0)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
-
-    def test_when_block_times_out_it_exits_the_job(self):
-        """
-        Tests that when a blocks_on config times out that it exists the job for it to be
-        rescheduled.
-        """
-        job_type = JobType.REMOTE
-        _, source_data_dir = self.get_default_test_data(job_type)
-
-        # We don't expect anything to have been written into the /data dir so we define ExpectedData
-        # specifying the path of the directory we expect to be empty.
-        expected_data = ExpectedData(job_type)
-        expected_data.dirs.append(ExpectedDir(path=os.path.join(os.path.sep, "data")))
-
-        remote_block_file_path = os.path.join(os.path.sep, "var", "tmp", "blockfile")
-        conn = None
-        try:
-            conn = IntegrationTestUtils.get_test_docker_conn(
-                self.test_configs, ContainerType.REMOTE
-            )
-            result = conn.run(f'echo "647" > {remote_block_file_path}', warn=True, hide=True)
-            if not result.ok:
-                self.fail("unable to create test block file on remote test host")
-
-            job_id = "block_timeout"
-            app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-            job = app_configs.jobs[0]
-            job.id = job_id
-            job.actions = [
-                SyncAction(
-                    action="sync",
-                    id=f"sync-of-{source_data_dir}",
-                    source=source_data_dir,
-                    dest="/data",
-                    opts=["-av", "--delete"],
-                ),
-            ]
-            # Block and wait for 1s with a 3s timeout.
-            job.blocks_on = [
-                BlocksOnRemote(
-                    type="remote",
-                    path=remote_block_file_path,
-                    wait_time=1,
-                    user="root",
-                    host=self.test_configs[ContainerType.REMOTE.address_key],
-                    port=str(CONTAINER_SSH_PORT),
-                    private_key_path=self.test_configs["ssh_identity_file"],
-                    timeout=4,
-                ),
-            ]
-
-            IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-            syncdirector = self.run_syncdirector()
-
-            metrics_conditions = MetricsConditions(
-                metrics=[
-                    Metric(
-                        name="syncdirector_job_skipped_for_block_timeout_total",
-                        labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
-                        value=1.0,
-                    )
-                ]
-            )
-            # Wait for 90 seconds because the cron should run within 60.
-            WaitFor.metrics(
-                logger=self.logger,
-                metrics_scraper=self.metrics_scraper,
-                conditions=metrics_conditions,
-                timeout=timedelta(seconds=90),
-                poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-            )
-            syncdirector.shutdown()
-
-        except Exception as e:
-            self.fail(f"error occurred setting up block on remote host; e={e}")
-        finally:
-            if conn is not None:
-                conn.close()
-
-        syncdirector.join(timeout=5.0)
-        self.validate_post_conditions(expected_data)
-
-    def test_block_and_lock_on_same_file(self):
-        """
-        Test sync blocking and locking on the same file.
-        """
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        expected_data, source_data_dir = self.get_default_test_data(job_type)
-
-        # Create a lock file that we should wait until it has been removed before syncing the data.
-        # We will start by writing a pid that cannot possiibly be owned by the current process.
-        lock_file_path = os.path.join(os.path.sep, self.test_configs["lock_dir"], "lockfile")
-        with open(lock_file_path, "w") as fh:
-            fh.write("1")
-
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job_id = "locks_and_blocks_on_same_file"
-        job = app_configs.jobs[0]
-        job.id = job_id
-        job.actions = [
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{source_data_dir}",
-                source=source_data_dir,
-                dest="/data",
-                opts=["-av", "--delete"],
-            ),
-        ]
-        job.lock_files = [
-            LockFile(
-                type="local",
-                path=lock_file_path,
-            ),
-        ]
-        job.blocks_on = [
-            BlocksOn(
-                type="local",
-                path=lock_file_path,
-                wait_time=1,
-            ),
-        ]
-
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-        syncdirector = self.run_syncdirector()
-
-        metrics_conditions = MetricsConditions(
-            metrics=[
-                Metric(
-                    name="syncdirector_blocked_total",
-                    labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
-                    value=1.0,
+    def test_shutdown_interrupts_a_lock_wait(self):
+        _, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        self.hold_remote_lock(REMOTE_LOCK_PATH)
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [self.remote_lock(acquire_wait_time=5, acquire_timeout=600)],
+                    [action("a1", self.rsync_to_target(source_data_dir))],
                 )
             ]
         )
-        WaitFor.metrics(
-            logger=self.logger,
-            metrics_scraper=self.metrics_scraper,
-            conditions=metrics_conditions,
-            timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-            poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-        )
-        # Once we see that we have been blocked at least once, remove the lock file and the
-        # syncdirector should continue executing the job.
-        self.logger.info("removing local block file", local_block_file_path=lock_file_path)
-        os.remove(lock_file_path)
+        instance.wait_for_log("waiting for lock", last_result="HELD")
+        instance.signal(signal.SIGTERM)
+        # Well before the next attempt would have been made.
+        self.assertEqual(1, instance.wait(4))
+        self.assertEqual("shutdown", instance.messages("job end")[0]["outcome"])
+        self.assertEqual(self.holder_contents(), self.remote_file(REMOTE_LOCK_PATH).rstrip("\n"))
+        self.validate_post_conditions(self.nothing_synced())
 
-        # Wait until we see metrics that indicate that we have written the lock file.
-        metrics_conditions = MetricsConditions(
-            metrics=[
-                Metric(
-                    name="syncdirector_lock_files",
-                    labels={"rsync_id": app_configs.rsync_id, "job_id": job_id},
-                    value=1.0,
+    def test_lock_timeout_skips_the_job(self):
+        _, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        self.hold_remote_lock(REMOTE_LOCK_PATH)
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [self.remote_lock(acquire_timeout=4)],
+                    [action("a1", self.rsync_to_target(source_data_dir))],
                 )
             ]
         )
-        WaitFor.metrics(
-            logger=self.logger,
-            metrics_scraper=self.metrics_scraper,
-            conditions=metrics_conditions,
-            timeout=timedelta(seconds=self.waitfor_timeout_seconds),
-            poll_interval=timedelta(seconds=self.waitfor_poll_interval),
-        )
+        self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+        self.assertEqual("lock_timeout", instance.messages("job end")[0]["outcome"])
+        self.assertEqual(self.holder_contents(), self.remote_file(REMOTE_LOCK_PATH).rstrip("\n"))
+        self.validate_post_conditions(self.nothing_synced())
 
-        syncdirector.join(timeout=5.0)
-        self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
-
-    def test_run_sync_and_command_actions(self):
-        """
-        Tests that we can intersperse running commands with syncs and run commands of different
-        types.
-        """
-        job_type = JobType.REMOTE
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        expected_data, source_data_dir = self.get_default_test_data(job_type)
-
-        # A shell script that we will call that runs a few commands.
-        test_shell_script_path = os.path.join(self.test_configs["config_dir"], "test.sh")
-        with open(test_shell_script_path, "w") as fh:
+    def test_runs_sync_and_command_actions(self):
+        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        script_path = os.path.join(self.test_configs["config_dir"], "test.sh")
+        with open(script_path, "w") as fh:
             fh.write(TEST_SHELL_SCRIPT)
-        current_mode = os.stat(test_shell_script_path).st_mode
-        updated_mode = current_mode | stat.S_IXUSR
-        os.chmod(test_shell_script_path, updated_mode)
+        os.chmod(script_path, os.stat(script_path).st_mode | stat.S_IXUSR)
 
-        ssh_args = [
-            "-p",
-            str(CONTAINER_SSH_PORT),
-            "-i",
-            self.test_configs["ssh_identity_file"],
-            f"root@{self.test_configs[ContainerType.TARGET.address_key]}",
-        ]
-        mkdir_args = [*ssh_args, "mkdir", "/tarballs"]
-        tar_args = [*ssh_args, "tar", "-czvf", "/tarballs/data.tar.gz", "/data"]
-
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job = app_configs.jobs[0]
-        job.actions = [
-            # First, execute a sync action to rsync data to the remote host.
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{source_data_dir}",
-                source=source_data_dir,
-                dest="/data",
-                opts=["-av", "--delete"],
-            ),
-            # Run a command, calling a shell script with no arguments to test that we can omit the "args" key.
-            CommandAction(
-                action="command",
-                id="df",
-                command=test_shell_script_path,
-            ),
-            # Run a single command.
-            CommandAction(
-                action="command",
-                id="df",
-                command="df",
-            ),
-            # Then run a command to ssh to the host and create a tarball directory.
-            CommandAction(
-                action="command",
-                id="create-remote-tarball-dir",
-                command="ssh",
-                args=mkdir_args,
-            ),
-            # Then run a command to ssh to the host and tar up the data directory into the newly
-            # created tarball dir.
-            CommandAction(
-                action="command",
-                id="create-remote-tarball",
-                command="ssh",
-                args=tar_args,
-            ),
-        ]
-
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-
-        syncdirector = self.run_syncdirector()
-        syncdirector.join(timeout=5.0)
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [lock(self.local_lock_path)],
+                    [
+                        action("sync", self.rsync_to_target(source_data_dir)),
+                        action("script", script_path),
+                        action("df", "df"),
+                        action("mkdir", self.on_target("mkdir /tarballs")),
+                        action("tar", self.on_target("tar -czvf /tarballs/data.tar.gz /data")),
+                    ],
+                )
+            ]
+        )
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.validate_post_conditions(expected_data)
-
-        # Verify that the tarball was created in the expected new directory.
-        conn = None
-        try:
-            conn = IntegrationTestUtils.get_test_docker_conn(
-                self.test_configs, ContainerType.TARGET
-            )
-            cmd = "stat /tarballs/data.tar.gz"
-            result = conn.run(cmd)
-            if result.ok:
-                for line in result.stdout.strip().split("\n"):
-                    if "Size:" in line:
-                        tokens = line.split()
-                        self.assertTrue(len(tokens) >= 2)
-                        self.assertEqual("Size:", tokens[0])
-                        self.assertFalse("", tokens[1])
-                        bytes = int(tokens[1])
-                        self.assertTrue(bytes > 0)
-            else:
-                self.fail(f"error running command; cmd={cmd}, result={result}")
-        finally:
-            if conn:
-                conn.close()
-
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)
+        rc, out = self.container_shell(ContainerType.TARGET, "stat -c '%s' /tarballs/data.tar.gz")
+        self.assertEqual(0, rc)
+        self.assertGreater(int(out.strip()), 0)
 
     def test_failed_action_aborts_job(self):
-        job_type = JobType.LOCAL
-        IntegrationTestUtils.set_env_vars(RUNONCE_ENV_VAR)
-        dest_dir = self.test_configs["test_local_sync_target_dir"]
-        _, source_data_dir = self.get_default_test_data(job_type)
-        # We don't expect anything to have been written into the destination dir so we define
-        # ExpectedData specifying the path of the directory we expect to be empty.
-        expected_data = ExpectedData(job_type)
-        expected_data.dirs.append(ExpectedDir(path=dest_dir))
-
-        app_configs = IntegrationTestUtils.get_app_configs(self.test_configs, job_type)
-        job = app_configs.jobs[0]
-        job.actions = [
-            CommandAction(
-                action="command",
-                id="bogus-command",
-                command="completely-bogus-command",
-                args=["this", "will", "error", "out"],
-            ),
-            SyncAction(
-                action="sync",
-                id=f"sync-of-{source_data_dir}",
-                source=source_data_dir,
-                dest=self.test_configs["test_local_sync_target_dir"],
-                opts=["-av", "--delete"],
-            ),
-        ]
-
-        IntegrationTestUtils.write_app_configs(self.test_configs, app_configs)
-
-        syncdirector = self.run_syncdirector()
-        syncdirector.join(timeout=5.0)
+        _, source_data_dir = self.get_default_test_data(DataLocation.LOCAL)
+        expected_data = ExpectedData(DataLocation.LOCAL)
+        expected_data.dirs.append(ExpectedDir(path=self.test_configs["test_local_sync_target_dir"]))
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [lock(self.local_lock_path)],
+                    [
+                        action("bogus", "completely-bogus-command this will error out"),
+                        action("sync", self.rsync_local(source_data_dir)),
+                    ],
+                )
+            ]
+        )
+        self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+        self.assertEqual("action_failed", instance.messages("job end")[0]["outcome"])
         self.validate_post_conditions(expected_data)
-        IntegrationTestUtils.unset_env_vars(RUNONCE_ENV_VAR)

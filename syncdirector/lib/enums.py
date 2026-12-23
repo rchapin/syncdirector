@@ -7,6 +7,14 @@
 from enum import Enum
 
 
-class RunResult(Enum):
-    SUCCESS = "success"
-    FAIL = "fail"
+class JobOutcome(Enum):
+    """The outcome label of jobs_total."""
+
+    SUCCEEDED = "succeeded"
+    ACTION_FAILED = "action_failed"
+    LOCK_TIMEOUT = "lock_timeout"
+    ACQUIRE_ERROR = "acquire_error"
+    EXCEPTION = "exception"
+    SHUTDOWN = "shutdown"
+    # Overrides the others: it is the one that needs a person.
+    LOCK_LEFT = "lock_left"
