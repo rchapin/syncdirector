@@ -10,6 +10,7 @@ from datetime import timedelta
 
 import syncdirector.lib.config as cfg
 from syncdirector.integration_tests.int_test_utils import (
+    CONTAINER_SSH_PORT,
     RSYNC_ID_DEFAULT,
     BlocksOn,
     BlocksOnRemote,
@@ -210,8 +211,8 @@ class ITSyncDirector(ITBase):
                     path=remote_block_file_path,
                     wait_time=1,
                     user="root",
-                    host="localhost",
-                    port=self.test_configs["container_remote_port"],
+                    host=self.test_configs[ContainerType.REMOTE.address_key],
+                    port=str(CONTAINER_SSH_PORT),
                     private_key_path=self.test_configs["ssh_identity_file"],
                 ),
             ]
@@ -358,8 +359,8 @@ class ITSyncDirector(ITBase):
                     path=remote_block_file_path,
                     wait_time=1,
                     user="root",
-                    host="localhost",
-                    port=self.test_configs["container_remote_port"],
+                    host=self.test_configs[ContainerType.REMOTE.address_key],
+                    port=str(CONTAINER_SSH_PORT),
                     private_key_path=self.test_configs["ssh_identity_file"],
                 ),
                 BlocksOn(
@@ -474,8 +475,8 @@ class ITSyncDirector(ITBase):
                     type="remote",
                     path=remote_lock_file_path,
                     user="root",
-                    host="localhost",
-                    port=self.test_configs["container_remote_port"],
+                    host=self.test_configs[ContainerType.REMOTE.address_key],
+                    port=str(CONTAINER_SSH_PORT),
                     private_key_path=self.test_configs["ssh_identity_file"],
                 ),
             ]
@@ -710,8 +711,8 @@ class ITSyncDirector(ITBase):
                     path=remote_block_file_path,
                     wait_time=5,
                     user="root",
-                    host="localhost",
-                    port=self.test_configs["container_remote_port"],
+                    host=self.test_configs[ContainerType.REMOTE.address_key],
+                    port=str(CONTAINER_SSH_PORT),
                     private_key_path=self.test_configs["ssh_identity_file"],
                 ),
             ]
@@ -791,8 +792,8 @@ class ITSyncDirector(ITBase):
                     path=remote_block_file_path,
                     wait_time=1,
                     user="root",
-                    host="localhost",
-                    port=self.test_configs["container_remote_port"],
+                    host=self.test_configs[ContainerType.REMOTE.address_key],
+                    port=str(CONTAINER_SSH_PORT),
                     private_key_path=self.test_configs["ssh_identity_file"],
                     timeout=4,
                 ),
@@ -935,10 +936,10 @@ class ITSyncDirector(ITBase):
 
         ssh_args = [
             "-p",
-            self.test_configs["container_target_port"],
+            str(CONTAINER_SSH_PORT),
             "-i",
             self.test_configs["ssh_identity_file"],
-            f"root@{self.test_configs["test_host"]}",
+            f"root@{self.test_configs[ContainerType.TARGET.address_key]}",
         ]
         mkdir_args = [*ssh_args, "mkdir", "/tarballs"]
         tar_args = [*ssh_args, "tar", "-czvf", "/tarballs/data.tar.gz", "/data"]

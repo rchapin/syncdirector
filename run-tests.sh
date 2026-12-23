@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -x
+
 # This software is released under the Revised BSD License.
 # See LICENSE for details
 #
@@ -51,8 +53,6 @@ function export_env_vars {
 
   export SYNCDIRECTORINTTEST_PYTHON=${SYNCDIRECTORINTTEST_PYTHON:-$(which python3.13)}
 
-  export SYNCDIRECTORINTTEST_TEST_HOST=${SYNCDIRECTORINTTEST_TEST_HOST:-localhost}
-
   # Parent directory for all of the integration test files and directories
   export SYNCDIRECTORINTTEST_PARENT_DIR=${SYNCDIRECTORINTTEST_PARENT_DIR:-/var/tmp/syncdirector-integration-test}
   export SYNCDIRECTORINTTEST_CONFIG_DIR=${SYNCDIRECTORINTTEST_CONFIG_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/config}
@@ -63,21 +63,28 @@ function export_env_vars {
   export SYNCDIRECTORINTTEST_TEST_DATA_DIR=${SYNCDIRECTORINTTEST_TEST_DATA_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/test_data}
   export SYNCDIRECTORINTTEST_TEST_LOCAL_SYNC_TARGET_DIR=${SYNCDIRECTORINTTEST_TEST_LOCAL_SYNC_TARGET_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/test_local_sync_target}
   export SYNCDIRECTORINTTEST_DOCKER_DIR=${SYNCDIRECTORINTTEST_DOCKER_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/docker}
-  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE:-$SYNCDIRECTORINTTEST_DOCKER_DIR/id_rsa}
+  # The containers authorize only this key.
+  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE:-$SYNCDIRECTORINTTEST_DOCKER_DIR/id_ed25519}
   export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_PUB=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_PUB:-${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE}.pub}
+  # Keys the containers refuse, for the per-key-type SSH error cases.
+  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_RSA=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_RSA:-$SYNCDIRECTORINTTEST_DOCKER_DIR/id_rsa}
+  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_ECDSA=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_ECDSA:-$SYNCDIRECTORINTTEST_DOCKER_DIR/id_ecdsa}
+  # A passphrase-protected key, for the config tests' encrypted key case.
+  export SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_ENCRYPTED=${SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_ENCRYPTED:-$SYNCDIRECTORINTTEST_DOCKER_DIR/id_ed25519_encrypted}
   export SYNCDIRECTORINTTEST_VIRTENV_DIR=${SYNCDIRECTORINTTEST_VIRTENV_DIR:-$SYNCDIRECTORINTTEST_PARENT_DIR/virtenv}
+  # The containers are reached at their address on this network, on port 22, so that each one is a
+  # distinct lock host.
+  export SYNCDIRECTORINTTEST_DOCKER_NETWORK_NAME=${SYNCDIRECTORINTTEST_DOCKER_NETWORK_NAME:-syncdirector_inttest}
   # A container to which we will test rsyncing to "remotely".
   export SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME=${SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME:-syncdirector_inttest_target}
-  # A "remote" container that we will use to check for "remote" lock files.
+  # "Remote" containers that we will use to check for "remote" lock files.
   export SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME=${SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME:-syncdirector_inttest_remote}
+  export SYNCDIRECTORINTTEST_CONTAINER_REMOTE2_NAME=${SYNCDIRECTORINTTEST_CONTAINER_REMOTE2_NAME:-syncdirector_inttest_remote2}
   export SYNCDIRECTORINTTEST_IMAGE_NAME=${SYNCDIRECTORINTTEST_IMAGE_NAME:-syncdirector_inttest}
-  export SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT=${SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT:-22222}
-  export SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT=${SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT:-22223}
 
   # It doesn't really matter what this password is. We just need something
   # with which we can ssh/rsync to the container to execute the tests
   export SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD=${SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD:-password123}
-  export SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE=${SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE:-$SYNCDIRECTORINTTEST_PARENT_DIR/test-container-root-passwd.txt}
 
   export SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS=${SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS:-10}
   export SYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL=${SYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL:-0.5}
@@ -91,43 +98,33 @@ function export_env_vars {
 }
 
 #---  FUNCTION  ----------------------------------------------------------------
-#          NAME:  which_linux_distro
-#   DESCRIPTION:  Returns the enum/name of the linux distro on which we are
-#                 running the tests
+#          NAME:  check_dependencies
+#   DESCRIPTION:  Exits non-zero naming the first command required to set up and
+#                 run the tests that is missing.  Installing them is left to the
+#                 person or the CI image, so that setup needs no root access.
 #-------------------------------------------------------------------------------
-function which_linux_distro {
-  local retval=""
+function check_dependencies {
+  for cmd in docker flock rsync ssh-keygen
+  do
+    if ! command -v $cmd > /dev/null
+    then
+      printf "ERROR! required command %s is not installed\n" "$cmd" >&2
+      exit 1
+    fi
+  done
 
-  if [ -f "/etc/debian_version" ]; then
-    retval="debian"
+  if [ -z "$SYNCDIRECTORINTTEST_PYTHON" ]
+  then
+    printf "ERROR! python3.13 not found; set SYNCDIRECTORINTTEST_PYTHON to its path\n" >&2
+    exit 1
   fi
-  # TODO add RHEL
-
-  echo $retval
-}
-
-#---  FUNCTION  ----------------------------------------------------------------
-#          NAME:  install_dependencies
-#   DESCRIPTION:  Installs required packages to setup and run the tests.
-#-------------------------------------------------------------------------------
-function install_dependencies {
-  distro=$(which_linux_distro)
-  case $distro in
-
-    debian)
-      ssh root@localhost apt-get install -y netcat-traditional python3-venv rsync sshpass
-      ;;
-
-    redhat)
-      # TODO
-      echo "redhat"
-      ;;
-
-    *)
-      echo -n "unknown"
-      ;;
-
-  esac
+  # ensurepip is missing when the distro's venv package (e.g. python3-venv) is not installed.
+  if ! $SYNCDIRECTORINTTEST_PYTHON -c 'import ensurepip, venv' 2> /dev/null
+  then
+    printf "ERROR! %s cannot create a virtual environment; install its venv package\n" \
+      "$SYNCDIRECTORINTTEST_PYTHON" >&2
+    exit 1
+  fi
 }
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -137,74 +134,18 @@ function install_dependencies {
 function build_docker_test_image {
   local start_dir=$(pwd)
 
-  # Generate an ssh key to be added to the docker image when we build it.
-  ssh-keygen -q -t rsa -N '' -f $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE <<<y 2>&1 >/dev/null
+  # Generate the ssh keys. Only the first is added to the docker image when we build it.
+  ssh-keygen -q -t ed25519 -N '' -f $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE <<<y 2>&1 >/dev/null
+  ssh-keygen -q -t rsa -N '' -f $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_RSA <<<y 2>&1 >/dev/null
+  ssh-keygen -q -t ecdsa -N '' -f $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_ECDSA <<<y 2>&1 >/dev/null
+  ssh-keygen -q -t ed25519 -N 'passphrase123' -f $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE_ENCRYPTED <<<y 2>&1 >/dev/null
 
   # Copy the docker file to the "build" dir and build the docker image
   cp syncdirector/integration_tests/docker/Dockerfile $SYNCDIRECTORINTTEST_DOCKER_DIR
   cd $SYNCDIRECTORINTTEST_DOCKER_DIR
   docker build --build-arg root_passwd=$SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD -t $SYNCDIRECTORINTTEST_IMAGE_NAME . --network=host
 
-  # Write out the password to a text file
-  echo "$SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD" > $SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD_FILE
-
   cd $start_dir
-}
-
-#---  FUNCTION  ----------------------------------------------------------------
-#          NAME:  start_docker_containers
-#   DESCRIPTION:  Start the docker container which we will use to run the tests.
-#-------------------------------------------------------------------------------
-function start_docker_containers {
-
-  # Fire up the target docker container
-  docker run --rm -d --name $SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME -p ${SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT}:22 $SYNCDIRECTORINTTEST_IMAGE_NAME
-  docker run --rm -d --name $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME -p ${SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT}:22 $SYNCDIRECTORINTTEST_IMAGE_NAME
-
-  # Because we are likely going to run this multiple times and idempotency is
-  # king, we want to ensure that we do not already have a set of keys for
-  # the containers.
-  ssh-keygen -f "$HOME/.ssh/known_hosts" -R "[localhost]:$SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT"
-  ssh-keygen -f "$HOME/.ssh/known_hosts" -R "[localhost]:$SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT"
-
-  # ssh to the docker containers automatically accepting the host keys
-  ssh -p $SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT -i $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE -o StrictHostKeyChecking=no root@localhost hostname
-  ssh -p $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT -i $SYNCDIRECTORINTTEST_SSH_IDENTITY_FILE -o StrictHostKeyChecking=no root@localhost hostname
-}
-
-#---  FUNCTION  ----------------------------------------------------------------
-#          NAME:  configure_firewall
-#   DESCRIPTION:  Configures the firewall on the test machine if it is already
-#                 installed and enabled.  If not, it is a noop.
-#-------------------------------------------------------------------------------
-function configure_firewall {
-  distro=$(which_linux_distro)
-  case $distro in
-
-    debian)
-      if dpkg --get-selections | grep ufw 2>&1 > /dev/null
-      then
-        # Check to see if it is active
-        if ! ssh root@localhost ufw status | grep inactive > /dev/null
-        then
-          for i in $SYNCDIRECTORINTTEST_CONTAINER_TARGET_PORT $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_PORT
-          do
-            echo "Adding $i to ufw firewall"
-            ssh root@localhost ufw allow ${i}/tcp
-          done
-        fi
-      fi
-      ;;
-
-    redhat)
-      echo "redhat"
-      ;;
-
-    *)
-      echo -n "unknown"
-      ;;
-
-  esac
 }
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -259,6 +200,8 @@ function dev_setup {
 function setup {
   local env_type=$1
 
+  check_dependencies
+
   # First run teardown to remove anything left behind
   teardown
 
@@ -274,11 +217,8 @@ function setup {
     mkdir -p $dir
   done
 
-  install_dependencies
-  configure_firewall
   create_test_env_file
   build_docker_test_image
-  start_docker_containers
   create_virtenv $env_type
   echo "Test environment setup complete"
 }
@@ -293,13 +233,15 @@ function teardown {
   echo "Deleting test dirs"
   rm -rf $SYNCDIRECTORINTTEST_PARENT_DIR
 
-  # It is possible that there is no container or images in existence, but we
-  # will stop any running container and delete the image to ensure a clean
-  # slate.
-  echo "Stopping docker container and deleting test image"
+  # It is possible that there is no container, network or image in existence, but
+  # we will stop any container a test left running and delete the network and the
+  # image to ensure a clean slate.
+  echo "Stopping docker containers and deleting test network and image"
   set +e
   docker stop $SYNCDIRECTORINTTEST_CONTAINER_TARGET_NAME 2> /dev/null
   docker stop $SYNCDIRECTORINTTEST_CONTAINER_REMOTE_NAME 2> /dev/null
+  docker stop $SYNCDIRECTORINTTEST_CONTAINER_REMOTE2_NAME 2> /dev/null
+  docker network rm $SYNCDIRECTORINTTEST_DOCKER_NETWORK_NAME 2> /dev/null
   docker rmi $SYNCDIRECTORINTTEST_IMAGE_NAME 2> /dev/null
   set -e
 
@@ -318,11 +260,9 @@ function run_tests {
   source $SYNCDIRECTORINTTEST_VIRTENV_DIR/bin/activate
   export PYTHONTRACEMALLOC=1
 
-  # Uncomment when we start building unit tests
-  # Run the unit tests
-  # echo "======================================================================="
-  # echo "Running the unit tests"
-  # coverage run -m unittest discover -s syncdirector/tests # add -k $test_name
+  echo "======================================================================="
+  echo "Running the unit tests"
+  coverage run -m unittest discover -s syncdirector/tests # add -k $test_name
 
   if [ "$OMIT_INTEGRATION_TESTS" -ne 1 ]
   then

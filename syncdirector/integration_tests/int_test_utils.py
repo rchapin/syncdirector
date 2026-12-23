@@ -6,26 +6,41 @@
 
 import os
 import random
+import socket
 import string
 import time
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import Enum
 from typing import List, Optional, Sequence
 
 import docker
+import paramiko
 import yaml
 from dataclass_wizard import JSONWizard
-from fabric import Connection
+from fabric import Config, Connection
 
 from syncdirector.lib.config import JobType
 from syncdirector.lib.envvars import EnvVars
 from syncdirector.lib.logging import Logger
-from syncdirector.lib.utils import Utils
 
 
 class ContainerType(Enum):
-    TARGET = auto()
-    REMOTE = auto()
+    """
+    Each value is the prefix of the container's keys in the test configs: `<prefix>_name` from the
+    env vars, and `<prefix>_address` added once the container is started.
+    """
+
+    TARGET = "container_target"
+    REMOTE = "container_remote"
+    REMOTE2 = "container_remote2"
+
+    @property
+    def name_key(self) -> str:
+        return f"{self.value}_name"
+
+    @property
+    def address_key(self) -> str:
+        return f"{self.value}_address"
 
 
 @dataclass
@@ -126,7 +141,8 @@ class AppConfigs(JSONWizard):
 TEST_CONF_NAMED_TUPLE = "TestConfigs"
 ENV_VAR_PREFIX = "SYNCDIRECTORINTTEST"
 WAIT_FOR_DOCKER_SSH_SLEEP_TIME = 1
-WAIT_FOR_DOCKER_SHUTDOWN_TIME = 2
+CONTAINER_SSH_PORT = 22
+SETUP_HINT = "run `./run-tests.sh --setup-only` to set up the test environment"
 RSYNC_ID_DEFAULT = "test_rsync"
 
 
@@ -163,22 +179,73 @@ class IntegrationTestUtils(object):
         return size
 
     @staticmethod
-    def get_test_docker_conn(test_configs, container_type) -> Connection:
-        port = None
-        match container_type:
-            case ContainerType.TARGET:
-                port = test_configs["container_target_port"]
-            case ContainerType.REMOTE:
-                port = test_configs["container_remote_port"]
-            case _:
-                raise ValueError(f"Invalid container type: {container_type}")
-
+    def get_test_docker_conn(test_configs, container_type: ContainerType) -> Connection:
+        # lazy=True so that no Fabric or SSH config file on the test host changes the connection.
+        # Fabric accepts any host key and does not read known_hosts.
         return Connection(
-            host=test_configs["test_host"],
+            host=test_configs[container_type.address_key],
             user="root",
-            port=port,
+            port=CONTAINER_SSH_PORT,
+            config=Config(lazy=True),
             connect_kwargs=dict(key_filename=test_configs["ssh_identity_file"]),
         )
+
+    @staticmethod
+    def check_setup(test_configs: dict[str, str]) -> Optional[str]:
+        """
+        Returns a message naming what is missing from the setup that run-tests.sh does, or None.
+        """
+        if not test_configs:
+            return f"no {ENV_VAR_PREFIX}_* env vars are set; {SETUP_HINT}"
+
+        for key in [
+            "ssh_identity_file",
+            "ssh_identity_file_pub",
+            "ssh_identity_file_rsa",
+            "ssh_identity_file_ecdsa",
+            "ssh_identity_file_encrypted",
+        ]:
+            path = test_configs.get(key)
+            if path is None:
+                return f"env var {ENV_VAR_PREFIX}_{key.upper()} is not set; {SETUP_HINT}"
+            if not os.path.isfile(path):
+                return f"ssh key file {path} does not exist; {SETUP_HINT}"
+
+        image_name = test_configs.get("image_name")
+        if image_name is None:
+            return f"env var {ENV_VAR_PREFIX}_IMAGE_NAME is not set; {SETUP_HINT}"
+        client = docker.from_env()
+        try:
+            client.images.get(image_name)
+        except docker.errors.ImageNotFound:
+            return f"docker image {image_name} does not exist; {SETUP_HINT}"
+        finally:
+            client.close()
+
+        return None
+
+    @staticmethod
+    def write_known_hosts(test_configs: dict[str, str], home_dir: str) -> str:
+        """
+        Writes `home_dir/.ssh/known_hosts` with the host key of each running container, fetched
+        from the container, and returns its path.
+        """
+        host_keys = paramiko.HostKeys()
+        for container_type in ContainerType:
+            address = test_configs[container_type.address_key]
+            transport = paramiko.Transport((address, CONTAINER_SSH_PORT))
+            try:
+                transport.start_client()
+                key = transport.get_remote_server_key()
+            finally:
+                transport.close()
+            host_keys.add(address, key.get_name(), key)
+
+        ssh_dir = os.path.join(home_dir, ".ssh")
+        os.makedirs(ssh_dir, mode=0o700, exist_ok=True)
+        path = os.path.join(ssh_dir, "known_hosts")
+        host_keys.save(path)
+        return path
 
     @staticmethod
     def is_docker_container_running(container_name, docker_client):
@@ -253,8 +320,8 @@ class IntegrationTestUtils(object):
                     id="local_to_container",
                     type="remote",
                     user="root",
-                    host=test_configs["test_host"],
-                    port=test_configs["container_target_port"],
+                    host=test_configs[ContainerType.TARGET.address_key],
+                    port=str(CONTAINER_SSH_PORT),
                     private_key_path=test_configs["ssh_identity_file"],
                     lock_files=[
                         LockFile(
@@ -331,72 +398,71 @@ class IntegrationTestUtils(object):
 
     @staticmethod
     def start_docker_containers(logger: Logger, test_configs, docker_client):
-        containers = [
-            (test_configs["container_target_name"], test_configs["container_target_port"]),
-            (test_configs["container_remote_name"], test_configs["container_remote_port"]),
-        ]
-        for name, port in containers:
-            p = {"22/tcp": ("0.0.0.0", port)}
+        """
+        Starts each container on the test network and adds its address there to test_configs.
+        """
+        network_name = test_configs["docker_network_name"]
+        networks = docker_client.networks.list(names=[network_name])
+        if len(networks) == 0:
+            docker_client.networks.create(network_name, driver="bridge")
+
+        timeout = float(test_configs["waitfor_timeout_seconds"])
+        for container_type in ContainerType:
+            name = test_configs[container_type.name_key]
             container = docker_client.containers.run(
                 test_configs["image_name"],
                 detach=True,
-                ports=p,
                 name=name,
+                hostname=name,
+                network=network_name,
                 auto_remove=True,
             )
+            container.reload()
+            address = container.attrs["NetworkSettings"]["Networks"][network_name]["IPAddress"]
+            test_configs[container_type.address_key] = address
 
-            IntegrationTestUtils.wait_for_docker_ssh(logger, port)
+            IntegrationTestUtils.wait_for_docker_ssh(logger, address, timeout)
 
     @staticmethod
     def stop_docker_containers(logger: Logger, test_configs: dict[str, str], docker_client=None):
         client = docker_client if docker_client is not None else docker.from_env()
 
-        for container_name in [
-            test_configs["container_target_name"],
-            test_configs["container_remote_name"],
-        ]:
-            # First see if the container is running
+        for container_type in ContainerType:
+            container_name = test_configs[container_type.name_key]
             container, is_running = IntegrationTestUtils.is_docker_container_running(
                 container_name, client
             )
             if container and is_running:
+                # Blocks until the container has stopped.
                 container.stop()
-
-                # Wait for it to stop
-                while True:
-                    _, is_running = IntegrationTestUtils.is_docker_container_running(
-                        container_name, client
-                    )
-                    if is_running:
-                        logger.info(
-                            "Test docker container is not yet stopped, sleeping",
-                            seconds=WAIT_FOR_DOCKER_SHUTDOWN_TIME,
-                        )
-                        time.sleep(WAIT_FOR_DOCKER_SHUTDOWN_TIME)
-                    else:
-                        break
+                logger.info("Test docker container stopped", container_name=container_name)
 
         if docker_client is None and client is not None:
             client.close()
 
     @staticmethod
-    def wait_for_docker_ssh(logger: Logger, port: str) -> None:
+    def wait_for_docker_ssh(logger: Logger, address: str, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
         while True:
-
-            cmd = f"nc -v -w 1 localhost {port}"
-            returncode, _, _ = Utils.run_bash_cmd(cmd=cmd, timeout_seconds=5)
-            if returncode != 0:
+            try:
+                with socket.create_connection((address, CONTAINER_SSH_PORT), timeout=1):
+                    pass
+                logger.info(
+                    "Test docker container is accepting ssh connections", address=address
+                )
+                return
+            except OSError as e:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"test docker container is not accepting ssh connections; "
+                        f"address={address}, port={CONTAINER_SSH_PORT}, timeout={timeout}"
+                    ) from e
                 logger.info(
                     "Test docker container is not yet listening for ssh connections, sleeping",
-                    port=port,
+                    address=address,
                     seconds=WAIT_FOR_DOCKER_SSH_SLEEP_TIME,
                 )
                 time.sleep(WAIT_FOR_DOCKER_SSH_SLEEP_TIME)
-            else:
-                logger.info(
-                    "Test docker container is accepting connections ssh connections", port=port
-                )
-                break
 
     @staticmethod
     def write_app_configs(test_configs, app_configs: AppConfigs):

@@ -1,10 +1,7 @@
-from flask import Flask
-from prometheus_client import Counter, Gauge, Histogram, generate_latest, start_http_server
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
 
 from syncdirector.lib.logging import Logger
-from syncdirector.lib.utils import Utils
 
-NAME = "metrics"
 PREFIX = "syncdirector"
 
 RUNS_COMPLETED = Counter(
@@ -113,37 +110,17 @@ class Metrics(object):
         self.logger = logger.bind(address=addr, port=port)
         self.addr = addr
         self.port = port
-        self.app = Flask(NAME)
         self.thread = None
         self.running = False
 
-    def index(self):
-        return "Metrics server is running"
-
-    def metrics(self):
-        return generate_latest(), 200, {"Content-Type": "text/plain; charset=utf-8"}
-
-    def start(self, timeout: float, wait_time: float, num_retries: int):
+    def start(self):
         if not self.running:
             self.running = True
+            # start_http_server binds and listens before it returns, so the server is up here.
             self.prometheus_httpd, self.prometheus_thread = start_http_server(
                 port=int(self.port), addr=self.addr
             )
-
-            # We use "localhost" for the host because it is possible that we are configured to
-            # listen on "0.0.0.0" and while that is a valid configuration to listen on a socket, it
-            # is NOT valid for a URL.
-            Utils.wait_for_http_service(
-                logger=self.logger,
-                host="localhost",
-                port=int(self.port),
-                path=PATH,
-                wait_time=wait_time,
-                num_retries=num_retries,
-                timeout=timeout,
-            )
-
-            self.logger.info("Metrics http server started", path=PATH)
+            self.logger.info("metrics server started", path=PATH)
         else:
             self.logger.info("Metrics http server already running")
 

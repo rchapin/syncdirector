@@ -11,25 +11,30 @@ ARG root_passwd
 RUN apk add --no-cache \
     openssh \
     rsync \
+    # util-linux flock; lock hosts require it rather than busybox's applet
+    flock \
     # To get full 'ps' functionality
     procps \
     # Ensure that we can passwordlessly ssh to this host
     && sed -i '/PermitRootLogin/d' /etc/ssh/sshd_config \
     && echo "PermitRootLogin yes" >> /etc/ssh/sshd_config \
-    # Generate keys for the ssh server
-    && ssh-keygen -A \
     # Create a known password for the root user
     && echo "root:$root_passwd" | chpasswd \
     # Create an .ssh dir for the root user and set the permissions
     && mkdir /root/.ssh \
     && chown root: /root/.ssh \
     && chmod 700 /root/.ssh \
+    # Containers are started fresh with new host keys, so ssh between them accepts a host key it
+    # has not seen before.
+    && printf 'Host *\n    StrictHostKeyChecking accept-new\n' >> /etc/ssh/ssh_config \
     # Create a directory into which we will sync data for the tests
     && mkdir /data
 
-COPY id_rsa.pub /root/.ssh/authorized_keys
-RUN chmod 600 /root/.ssh/authorized_keys
+# Every container has the same key pair, so each one trusts the others.
+COPY id_ed25519 /root/.ssh/id_ed25519
+COPY id_ed25519.pub /root/.ssh/authorized_keys
+RUN chmod 600 /root/.ssh/id_ed25519 /root/.ssh/authorized_keys
 
 EXPOSE 22
-CMD ["/usr/sbin/sshd","-D"]
-
+# Host keys are generated at start-up so that each container has its own.
+CMD ["/bin/sh", "-c", "ssh-keygen -A && exec /usr/sbin/sshd -D -e"]

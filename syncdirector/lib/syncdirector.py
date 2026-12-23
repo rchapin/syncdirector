@@ -41,9 +41,6 @@ class SyncDirector(Thread):
 
     METRICS_DEFAULT_ADDR = "0.0.0.0"
     METRICS_DEFAULT_PORT = "9090"
-    METRICS_DEFAULT_STARTUP_TIMEOUT_SECONDS = float(10)
-    METRICS_DEFAULT_STARTUP_RETRY_WAIT_SECONDS = float(2)
-    METRICS_DEFAULT_STARTUP_NUM_RETRIES = 3
 
     PID_FILE_DIR_DEFAULT = "/etc/syncdirector"
 
@@ -569,24 +566,15 @@ class SyncDirector(Thread):
     def __start_metrics(self) -> None:
         addr = SyncDirector.METRICS_DEFAULT_ADDR
         port = SyncDirector.METRICS_DEFAULT_PORT
-        startup_timeout_seconds = SyncDirector.METRICS_DEFAULT_STARTUP_TIMEOUT_SECONDS
-        startup_retry_wait_seconds = SyncDirector.METRICS_DEFAULT_STARTUP_RETRY_WAIT_SECONDS
-        startup_num_retries = SyncDirector.METRICS_DEFAULT_STARTUP_NUM_RETRIES
         if "metrics" in self.configs:
             metrics_configs = self.configs["metrics"]
             if "addr" in metrics_configs:
                 addr = metrics_configs["addr"]
             if "port" in metrics_configs:
                 port = metrics_configs["port"]
-            if "startup_timeout_seconds" in metrics_configs:
-                startup_timeout_seconds = float(metrics_configs["startup_timeout_seconds"])
-            if "startup_retry_wait_seconds" in metrics_configs:
-                startup_retry_wait_seconds = float(metrics_configs["startup_retry_wait_seconds"])
-            if "startup_retry_limit" in metrics_configs:
-                startup_num_retries = int(metrics_configs["startup_retry_limit"])
 
         self.metrics = metrics.Metrics(logger=self.logger, addr=addr, port=port)
-        self.metrics.start(startup_timeout_seconds, startup_retry_wait_seconds, startup_num_retries)
+        self.metrics.start()
 
     # ##########################################################################
     # Public methods and funcs

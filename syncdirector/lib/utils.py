@@ -6,12 +6,7 @@
 
 import string
 import subprocess
-import time
 from typing import Tuple
-
-import requests
-
-from syncdirector.lib.logging import Logger
 
 
 class Utils(object):
@@ -35,46 +30,3 @@ class Utils(object):
         stdout = result.stdout.decode("ascii").strip()
         stderr = result.stderr.decode("ascii").strip()
         return result.returncode, stdout, stderr
-
-    @staticmethod
-    def wait_for_http_service(
-        logger: Logger,
-        host: str,
-        port: int,
-        path: str,
-        wait_time: float,
-        num_retries: int,
-        timeout: float = 1,
-    ) -> None:
-        logger = logger.bind(
-            host=host,
-            port=port,
-            path=path,
-            num_retries=num_retries,
-            wait_time=wait_time,
-            timeout=timeout,
-        )
-        num_tries = 0
-        while True:
-            response = None
-            try:
-                if num_tries >= num_retries:
-                    raise Exception(
-                        f"exhausted number of retries waiting for http service to accept connections; host={host}, port={port}"
-                    )
-                num_tries += 1
-
-                url = f"http://{host}:{port}{path}"
-                response = requests.get(url)
-                response.raise_for_status()
-                if response.status_code == 200:
-                    return
-                else:
-                    logger.info("waiting to retry for tcp port to accept connections")
-                    time.sleep(wait_time)
-
-            except Exception as e:
-                logger.info("waiting for http service to accept connections", exception=e)
-            finally:
-                if response is not None:
-                    response.close()

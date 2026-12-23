@@ -22,14 +22,6 @@ metrics:
   addr: 0.0.0.0
   # The port on which the metrics server listens
   port: 9090
-  # Amount of time, in seconds, to wait for the metrics server to be listening in the specified TCP
-  # port before timing out.
-  startup_timeout_seconds: 10
-  # Amount of time, in seconds, to wait after failing to make a TCP connection to the metrics server
-  # before retrying.
-  startup_retry_wait_seconds: 2
-  # Maximum number of times to attempt to make a TCP connection to the metrics server.
-  startup_retry_limit: 3
 
 # List of rsync jobs. Each job will contain a list syncs: source and destination dirs/files to be
 # rsynced along with any arbitrary rsync command options supported by the installation of rsync on

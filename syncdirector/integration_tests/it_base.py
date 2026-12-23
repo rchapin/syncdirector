@@ -6,6 +6,7 @@
 
 import os
 import shutil
+import tempfile
 import unittest
 from dataclasses import dataclass
 from datetime import timedelta
@@ -89,6 +90,10 @@ class ITBase(unittest.TestCase):
     def setup_base(self) -> None:
         self.logger.info("Running setup_base")
         self.test_configs = IntegrationTestUtils.get_test_configs(self.logger)
+        # Fail with what is missing rather than with whatever Docker or SSH error it causes later.
+        setup_error = IntegrationTestUtils.check_setup(self.test_configs)
+        if setup_error is not None:
+            self.fail(setup_error)
         self.waitfor_timeout_seconds = float(self.test_configs["waitfor_timeout_seconds"])
         self.waitfor_poll_interval = float(self.test_configs["waitfor_poll_interval"])
 
@@ -107,6 +112,17 @@ class ITBase(unittest.TestCase):
 
         # Ensure that there isn't a dangling test process already listening on that port
         self.kill_process_listening_on_port(int(self.test_configs["metrics_scraper_target_port"]))
+
+    def make_instance_home(self) -> str:
+        """
+        Returns a temp directory, removed when the test ends, whose `.ssh/known_hosts` holds the
+        running containers' host keys, so that a syncdirector instance under test never touches the
+        real ~/.ssh.
+        """
+        home_dir = tempfile.mkdtemp(prefix="syncdirector-inttest-home-")
+        self.addCleanup(shutil.rmtree, home_dir, ignore_errors=True)
+        IntegrationTestUtils.write_known_hosts(self.test_configs, home_dir)
+        return home_dir
 
     def kill_process_listening_on_port(self, port: int) -> None:
         found_process = False

@@ -4,23 +4,16 @@
 #
 #    pip-compile --no-emit-index-url --no-emit-trusted-host requirements.in
 #
+annotated-types==0.8.0
+    # via pydantic
 apscheduler==3.10.4
     # via -r requirements.in
 bcrypt==4.1.2
     # via paramiko
-blinker==1.9.0
-    # via flask
-certifi==2025.1.31
-    # via requests
 cffi==1.17.0
     # via
-    #   -r requirements.in
     #   cryptography
     #   pynacl
-charset-normalizer==3.4.1
-    # via requests
-click==8.1.8
-    # via flask
 cryptography==46.0.0
     # via
     #   -r requirements.in
@@ -31,35 +24,22 @@ deprecated==1.2.14
     # via fabric
 fabric==3.2.2
     # via -r requirements.in
-flask==3.1.2
-    # via -r requirements.in
-idna==3.10
-    # via requests
 invoke==2.2.0
     # via
     #   -r requirements.in
     #   fabric
-itsdangerous==2.2.0
-    # via flask
-jinja2==3.1.6
-    # via
-    #   -r requirements.in
-    #   flask
-markupsafe==3.0.2
-    # via
-    #   flask
-    #   jinja2
-    #   werkzeug
 paramiko==3.4.1
     # via
     #   -r requirements.in
     #   fabric
 prometheus-client==0.21.1
     # via -r requirements.in
-psutil==7.1.3
-    # via -r requirements.in
 pycparser==2.21
     # via cffi
+pydantic==2.14.4
+    # via -r requirements.in
+pydantic-core==2.50.5
+    # via pydantic
 pynacl==1.5.0
     # via paramiko
 pytz==2023.3.post1
@@ -68,21 +48,18 @@ pytz==2023.3.post1
     #   tzlocal
 pyyaml==6.0.1
     # via -r requirements.in
-requests==2.32.5
-    # via -r requirements.in
 six==1.16.0
     # via apscheduler
 structlog==25.5.0
     # via -r requirements.in
+typing-extensions==4.16.0
+    # via
+    #   pydantic
+    #   pydantic-core
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via pydantic
 tzlocal==2.1
     # via apscheduler
-urllib3==2.6.3
-    # via
-    #   -r requirements.in
-    #   requests
-werkzeug==3.1.5
-    # via
-    #   -r requirements.in
-    #   flask
 wrapt==1.16.0
     # via deprecated
