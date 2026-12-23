@@ -9,7 +9,7 @@ import unittest
 from typing import List, Tuple
 
 from syncdirector.lib.lock_scripts import LockFileContents
-from syncdirector.tests.lock_script_cases import LockScriptCases
+from syncdirector.tests.lock_script_cases import C1, C2, LockScriptCases, q
 
 TIMEOUT_SECONDS = 10
 
@@ -32,6 +32,38 @@ class LocalLockScriptTest(LockScriptCases, unittest.TestCase):
         )
         self.assertEqual(0, result.returncode, f"stderr={result.stderr}")
         return result.stdout
+
+    # Cases that take a permission away, so they run only here: root ignores file permissions, and
+    # the containers' lock host user is root.
+
+    def test_mutex_not_writable(self):
+        self.acquire("T1", C1)
+        self.shell(f"chmod 444 {q(self.mutex)}")
+        self.assertEqual("ERROR PERM", self.acquire("T2", C2)[0])
+        self.assertEqual("ERROR PERM", self.release("T1"))
+        self.assertEqual(C1 + "\n", self.read(self.lock))
+
+    def test_lock_file_not_readable(self):
+        self.acquire("T1", C1)
+        self.shell(f"chmod 000 {q(self.lock)}")
+        self.assertEqual("ERROR READ", self.acquire("T2", C2)[0])
+        self.assertEqual("ERROR READ", self.release("T1"))
+        self.shell(f"chmod 644 {q(self.lock)}")
+        self.assertEqual(C1 + "\n", self.read(self.lock))
+
+    def test_lock_dir_not_writable(self):
+        # The mutex file is left from an earlier run and is writable, so that only the temp file
+        # and the lock file fail.
+        self.acquire("T1", C1)
+        self.release("T1")
+        self.shell(f"chmod 555 {q(self.work_dir)}/locks")
+        self.assertEqual("ERROR WRITE", self.acquire("T1", C1)[0])
+        self.assertFalse(self.exists(self.lock))
+        self.shell(f"chmod 755 {q(self.work_dir)}/locks")
+        self.acquire("T1", C1)
+        self.shell(f"chmod 555 {q(self.work_dir)}/locks")
+        self.assertEqual("ERROR RM", self.release("T1"))
+        self.assertEqual(C1 + "\n", self.read(self.lock))
 
 
 class LockFileContentsTest(unittest.TestCase):

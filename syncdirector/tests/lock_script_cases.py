@@ -83,9 +83,6 @@ class LockScriptCases:
     def write(self, path: str, text: str) -> None:
         self.assertEqual(0, self.shell(f"printf '%s\\n' {q(text)} > {q(path)}")[0])
 
-    def is_root(self) -> bool:
-        return self.shell("id -u")[1].strip() == "0"
-
     def hold_mutex(self) -> None:
         """Holds the flock on the mutex file from another process, for HOLD_MUTEX_SECONDS."""
         self.shell(f"(flock {q(self.mutex)} sleep {HOLD_MUTEX_SECONDS} >/dev/null 2>&1 &)")
@@ -125,15 +122,6 @@ class LockScriptCases:
         self.hold_mutex()
         self.assertEqual("BUSY", self.acquire("T2", C2)[0])
         self.assertEqual("BUSY", self.release("T1"))
-        self.assertEqual(C1 + "\n", self.read(self.lock))
-
-    def test_mutex_not_writable(self):
-        if self.is_root():
-            self.skipTest("root can write a mode 0444 file")
-        self.acquire("T1", C1)
-        self.shell(f"chmod 444 {q(self.mutex)}")
-        self.assertEqual("ERROR PERM", self.acquire("T2", C2)[0])
-        self.assertEqual("ERROR PERM", self.release("T1"))
         self.assertEqual(C1 + "\n", self.read(self.lock))
 
     def test_mutex_not_a_regular_file(self):
@@ -177,32 +165,6 @@ class LockScriptCases:
         self.mutex = f"{self.lock}.mutex"
         self.assertEqual("ERROR NOPARENT", self.acquire("T1", C1)[0])
         self.assertFalse(self.exists(f"{self.work_dir}/missing"))
-
-    def test_lock_file_not_readable(self):
-        if self.is_root():
-            self.skipTest("root can read a mode 0000 file")
-        self.acquire("T1", C1)
-        self.shell(f"chmod 000 {q(self.lock)}")
-        self.assertEqual("ERROR READ", self.acquire("T2", C2)[0])
-        self.assertEqual("ERROR READ", self.release("T1"))
-        self.shell(f"chmod 644 {q(self.lock)}")
-        self.assertEqual(C1 + "\n", self.read(self.lock))
-
-    def test_lock_dir_not_writable(self):
-        if self.is_root():
-            self.skipTest("root can write in a mode 0555 directory")
-        # The mutex file is left from an earlier run and is writable, so that only the temp file
-        # and the lock file fail.
-        self.acquire("T1", C1)
-        self.release("T1")
-        self.shell(f"chmod 555 {q(self.work_dir)}/locks")
-        self.assertEqual("ERROR WRITE", self.acquire("T1", C1)[0])
-        self.assertFalse(self.exists(self.lock))
-        self.shell(f"chmod 755 {q(self.work_dir)}/locks")
-        self.acquire("T1", C1)
-        self.shell(f"chmod 555 {q(self.work_dir)}/locks")
-        self.assertEqual("ERROR RM", self.release("T1"))
-        self.assertEqual(C1 + "\n", self.read(self.lock))
 
     def test_values_are_not_interpolated(self):
         # A token or contents holding shell syntax is written as given.
