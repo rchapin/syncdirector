@@ -107,18 +107,24 @@ class MetricsConfig(_Model):
 
 
 class HostConfig(_Model):
-    user: str
+    # Fabric falls back to the local login name for an empty user.
+    user: Annotated[str, Field(min_length=1)]
     address: str
     port: Port = 22
     private_ssh_key: str
 
     @field_validator("address")
     @classmethod
-    def address_is_lowercase(cls, v: str) -> str:
+    def address_is_valid(cls, v: str) -> str:
         # OpenSSH lowercases the name it writes to known_hosts and Paramiko matches the name
         # exactly as given, so a mixed-case address would fail its host key check on every attempt.
         if v != v.lower():
             raise ValueError(f"must be lowercase; got {v!r}")
+        # Fabric parses `user@` and `:port` out of the host and raises when user and port are also
+        # passed, as they always are, so such an address would fail every attempt. Two or more
+        # colons are an IPv6 address, which Fabric does not parse for a port.
+        if "@" in v or v.count(":") == 1 or any(c.isspace() for c in v):
+            raise ValueError(f"must be a bare host name or IP address; got {v!r}")
         return v
 
 

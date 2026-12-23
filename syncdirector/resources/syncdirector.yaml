@@ -42,8 +42,8 @@ hosts:
   backup01:
     # Required.
     user: root
-    # Required. The host's FQDN, in lowercase, written the same in every instance's config: it is
-    # part of the lock key (see "Multiple locks per job").
+    # Required. The host's FQDN, in lowercase, with no `user@` or `:port`, written the same in
+    # every instance's config: it is part of the lock key (see "Multiple locks per job").
     address: backup01.example.com
     # Optional; default 22.
     port: 22000

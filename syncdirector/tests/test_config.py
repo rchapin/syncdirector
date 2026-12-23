@@ -189,6 +189,26 @@ INVALID_CASES = [
         "hosts.backup01.address: Value error, must be lowercase",
     ),
     InvalidCase(
+        "host user empty",
+        set_key("hosts", "backup01", "user", ""),
+        "hosts.backup01.user: String should have at least 1 character",
+    ),
+    InvalidCase(
+        "host address with user",
+        set_key("hosts", "backup01", "address", "root@backup01.example.com"),
+        "hosts.backup01.address: Value error, must be a bare host name",
+    ),
+    InvalidCase(
+        "host address with port",
+        set_key("hosts", "backup01", "address", "backup01.example.com:2222"),
+        "hosts.backup01.address: Value error, must be a bare host name",
+    ),
+    InvalidCase(
+        "host address with whitespace",
+        set_key("hosts", "backup01", "address", "backup01.example.com "),
+        "hosts.backup01.address: Value error, must be a bare host name",
+    ),
+    InvalidCase(
         "host port too big", set_key("hosts", "backup01", "port", 65536), "hosts.backup01.port"
     ),
     # jobs
@@ -393,6 +413,11 @@ class ConfigTest(unittest.TestCase):
                 c["cron_schedule"] = expr
                 trigger = CronTrigger.from_crontab(self.validate(c).cron_schedule, timezone.utc)
                 self.assertEqual(expected, trigger.get_next_fire_time(None, wednesday))
+
+    def test_ipv6_address(self):
+        c = base_config()
+        c["hosts"]["backup01"]["address"] = "fd00::1"
+        self.assertEqual("fd00::1", self.validate(c).hosts["backup01"].address)
 
     def test_local_host_defaults_to_lowercased_fqdn(self):
         with mock.patch.object(config.socket, "getfqdn", return_value="Inst.Example.COM"):
