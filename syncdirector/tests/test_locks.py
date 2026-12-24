@@ -20,6 +20,7 @@ import structlog
 from prometheus_client import REGISTRY
 from structlog.testing import capture_logs
 
+import syncdirector.lib.metrics as metrics
 from syncdirector.lib import config
 from syncdirector.lib.enums import JobOutcome
 from syncdirector.lib.lock_runner import AttemptResult, LocalRunner, LockRunner, Operation
@@ -179,6 +180,23 @@ class JobLocksTest(unittest.TestCase):
         self.assertEqual([], locks.unfinished())
         self.assertEqual(1, self.attempts(a, Operation.ACQUIRE, "ACQUIRED"))
         self.assertEqual(1, self.attempts(a, Operation.RELEASE, "RELEASED"))
+
+    def test_unfinished_right_after_an_attempt(self):
+        # The attempt's metric is recorded right after in_progress is cleared, so unfinished() at
+        # that point is what the shutdown cap would see between the attempt and its caller.
+        a = self.path("a")
+        locks = self.job_locks([lock_cfg(a)], LocalRunner())
+        seen = []
+        labels = metrics.LOCK_ATTEMPTS.labels
+
+        def record(*args, **kwargs):
+            seen.append(locks.unfinished())
+            return labels(*args, **kwargs)
+
+        with mock.patch.object(metrics.LOCK_ATTEMPTS, "labels", side_effect=record):
+            self.assertIsNone(locks.acquire_all())
+            self.assertFalse(locks.release_all())
+        self.assertEqual([[locks.states[0]], []], seen)
 
     def test_mutual_exclusion_under_contention(self):
         lock_path = self.path("contended")

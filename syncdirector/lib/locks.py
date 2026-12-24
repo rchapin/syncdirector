@@ -148,6 +148,14 @@ class JobLocks:
         state.in_progress = op
         try:
             result = self.runner_for(state.lock).run(op, argv)
+            # Recorded before in_progress is cleared, so that the shutdown cap sees the lock either
+            # as in progress or as acquired or released, never as neither.
+            if op == Operation.ACQUIRE and result.result == "ACQUIRED":
+                state.acquired = True
+            elif op == Operation.RELEASE and (
+                result.result == "RELEASED" or result.result in RELEASE_NOT_OURS
+            ):
+                state.release_done = True
         finally:
             state.in_progress = None
         metrics.LOCK_ATTEMPTS.labels(**self.labels(state), op=op.value, result=result.result).inc()
@@ -202,7 +210,6 @@ class JobLocks:
 
             result = self.attempt(state, Operation.ACQUIRE)
             if result.result == "ACQUIRED":
-                state.acquired = True
                 waited()
                 logger.info("lock acquired")
                 return None
@@ -259,12 +266,10 @@ class JobLocks:
         while True:
             result = self.attempt(state, Operation.RELEASE)
             if result.result == "RELEASED":
-                state.release_done = True
                 logger.info("lock released")
                 return True
 
             if result.result in RELEASE_NOT_OURS:
-                state.release_done = True
                 logger.warning("lock to release is not ours", result=result.result)
                 return True
 
