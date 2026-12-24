@@ -15,6 +15,7 @@ from typing import List, Optional, Tuple
 import invoke
 import paramiko
 from fabric import Config, Connection
+from paramiko.hostkeys import InvalidHostKey
 
 from syncdirector.lib.config import HostConfig
 
@@ -197,7 +198,9 @@ class RemoteRunner(LockRunner):
 
 def classify_exception(e: Exception) -> str:
     """The result of an attempt that raised. Anything not known to need a person is transient."""
-    if isinstance(e, (paramiko.BadHostKeyException, UnknownHostKeyException)):
+    # Paramiko raises InvalidHostKey for a malformed line anywhere in known_hosts, failing every
+    # connection until a person fixes the file.
+    if isinstance(e, (paramiko.BadHostKeyException, UnknownHostKeyException, InvalidHostKey)):
         return HOSTKEY
     # Also raised when auth_timeout runs out; the caller decides whether to retry it.
     if isinstance(e, paramiko.AuthenticationException):

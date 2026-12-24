@@ -205,21 +205,21 @@ class JobLocksTest(unittest.TestCase):
         child = f"""
 import os, sys, time
 sys.path.insert(0, {os.getcwd()!r})
-from syncdirector.lib.lock_runner import LocalRunner, Op
+from syncdirector.lib.lock_runner import LocalRunner, Operation
 from syncdirector.lib.lock_scripts import acquire_argv, release_argv
 runner = LocalRunner()
 token = sys.argv[1]
 fd = os.open({log_path!r}, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
 contents = "syncdirector-lock 1\\ntoken=" + token
 for _ in range(10):
-    while runner.run(Op.ACQUIRE, acquire_argv({lock_path!r}, token, contents)).result != "ACQUIRED":
+    while runner.run(Operation.ACQUIRE, acquire_argv({lock_path!r}, token, contents)).result != "ACQUIRED":
         time.sleep(0.005)
     enter = time.monotonic()
     time.sleep(0.01)
     leave = time.monotonic()
     os.write(fd, f"{{enter}} {{leave}}\\n".encode())
     # Another process's acquire may hold the mutex.
-    while (result := runner.run(Op.RELEASE, release_argv({lock_path!r}, token)).result) == "BUSY":
+    while (result := runner.run(Operation.RELEASE, release_argv({lock_path!r}, token)).result) == "BUSY":
         time.sleep(0.005)
     assert result == "RELEASED", result
 """
