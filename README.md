@@ -4,7 +4,7 @@ Run scheduled jobs of arbitrary local commands on multiple hosts, coordinated wi
 
 ## Overview
 
-`syncdirector` runs jobs on a `cron` schedule. A job is a list of locks and a list of actions: it acquires every lock, runs its actions one at a time, and then releases its locks. A lock is a file on the local host or on a remote host reached over SSH, and every instance that names the same lock waits for the others, so jobs on different hosts that touch the same data never run at the same time.
+`syncdirector` runs jobs on a `cron` schedule. A job is a list of locks and a list of actions: it acquires every lock, runs its actions one at a time, and then releases its locks. A lock is a file on the local host or on a remote host reached over SSH, and every instance that names the same lock waits for the others, so jobs on different hosts that touch the same data do not run at the same time (see [Guarantees and limits](#guarantees-and-limits)).
 
 For example: every night `syncdirector` on `laptop01` backs up its data to `backup01`, in the same physical location. Every week an instance on `backup01` syncs all of its data to `backup-remote`, at another site. Both jobs list the same lock on `backup01`. If the weekly job holds it when the nightly job starts, the nightly job waits, retrying, until the lock is released or its timeout is reached; it then takes the lock in the same step, so no third instance can slip in between.
 
@@ -206,7 +206,7 @@ If any lock times out, the locks already held are released and the job is skippe
 
 Mutual exclusion between `syncdirector` instances holds unless a person removes a lock file while its holder is running, or a lock path breaks the rules in [Don't do this](#dont-do-this). A lock tells other instances to wait; it does not stop anything else from touching the shared data. What a command does beyond its own process group is the operator's (see [Writing local commands](#writing-local-commands)).
 
-Every abandoned lock needs a person. The causes include an instance killed with `SIGKILL` or by the OOM killer, a reboot or power loss of the instance host, a second `SIGTERM`, the shutdown timeout, a release that gave up, an unknown outcome, and an acquire whose result was lost. Until a person clears it, every waiter waits its full `acquire_timeout` and is skipped.
+Every abandoned lock needs a person. The causes include an instance killed with `SIGKILL` or by the OOM killer, a reboot or power loss of the instance host, a second `SIGTERM`, the shutdown timeout, a release that gave up, an unknown outcome, and an acquire whose result was lost or that reported `ERROR WRITE`. Until a person clears it, every waiter waits its full `acquire_timeout` and is skipped.
 
 ## Lock host requirements
 

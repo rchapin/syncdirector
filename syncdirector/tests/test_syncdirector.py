@@ -12,12 +12,14 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import structlog
 from prometheus_client import REGISTRY
+from prometheus_client.parser import text_string_to_metric_families
 from structlog.testing import capture_logs
 
 from syncdirector.lib import actions, config
@@ -371,6 +373,15 @@ class JobTest(SyncDirectorTestBase):
         after = self.metric("syncdirector_ticks_skipped_total", reason="in_progress")
         self.assertEqual(before + 1, after)
 
+    def test_missed_tick_is_skipped(self):
+        sd = self.make([self.job("j1", ["true"])])
+        before = self.metric("syncdirector_ticks_skipped_total", reason="missed")
+        with capture_logs() as logs:
+            sd.on_missed(None)
+        self.assertIn("tick skipped: missed", [e["event"] for e in logs])
+        after = self.metric("syncdirector_ticks_skipped_total", reason="missed")
+        self.assertEqual(before + 1, after)
+
     def test_second_signal_after_action_ended(self):
         sd = self.make([self.job("j1", ["true"])])
         self.run_job(sd)
@@ -488,6 +499,16 @@ class LifecycleTest(SyncDirectorTestBase):
                 pass
 
         self.addCleanup(kill)
+
+    def scrape(self, port: int, name: str, **labels) -> float:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+            body = response.read().decode()
+        want = dict(instance_id=self.instance_id, **labels)
+        for family in text_string_to_metric_families(body):
+            for sample in family.samples:
+                if sample.name == name and sample.labels == want:
+                    return sample.value
+        return 0
 
     def action_pgid(self, instance: InstanceProcess) -> int:
         pgid = instance.wait_for_log("action start")["pgid"]
@@ -651,10 +672,19 @@ class LifecycleTest(SyncDirectorTestBase):
 
     def test_overlapping_cron_ticks(self):
         # The shortest cron schedule is a minute, so this test takes up to two.
+        port = free_port()
         instance = self.start(
-            [self.job("j1", ["sleep 600"])], run_once=False, cron_schedule="* * * * *"
+            [self.job("j1", ["sleep 600"])],
+            run_once=False,
+            cron_schedule="* * * * *",
+            metrics=dict(addr="127.0.0.1", port=port, linger=0),
         )
         self.track_group(instance.wait_for_log("action start", timeout=65)["pgid"])
         instance.wait_for_log("tick skipped: the previous tick is still running", timeout=65)
+        # The listener logs before it increments the counter.
+        deadline = time.monotonic() + 5
+        while self.scrape(port, "syncdirector_ticks_skipped_total", reason="in_progress") < 1:
+            self.assertLess(time.monotonic(), deadline, "ticks_skipped_total not incremented")
+            time.sleep(0.1)
         instance.signal(signal.SIGTERM)
         self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
