@@ -400,9 +400,9 @@ class JobTest(SyncDirectorTestBase):
         left = {e["lock_path"]: e["event"] for e in logs if e.get("log_level") == "error"}
         self.assertEqual(
             {
-                self.path("l1"): "shutdown_timeout reached; lock not released, left for a person",
-                self.path("l2"): "shutdown_timeout reached; lock release in progress, left for a person",
-                self.path("l3"): "shutdown_timeout reached; lock acquire in progress, left for a person",
+                self.path("l1"): "shutdown_timeout reached; lock not released, may be left for a person",
+                self.path("l2"): "shutdown_timeout reached; lock release in progress, may be left for a person",
+                self.path("l3"): "shutdown_timeout reached; lock acquire in progress, may be left for a person",
             },
             left,
         )

@@ -262,7 +262,7 @@ Actions have no timeout. The `syncdirector_action_running_since_seconds` gauge h
 `syncdirector` runs each command in its own process group, and on shutdown, or when the command exits and leaves processes in that group, kills that process group. It does nothing more, and this follows from that:
 
 - **Locks do not fence.** A lock tells other `syncdirector` instances to wait; it does not stop anything else from touching the shared data, and a person can clear a lock while its holder runs. Prefer idempotent, restartable commands (e.g. `rsync`).
-- **Only the process group is killed.** Processes that leave it (`setsid`, daemons, `nohup`, `foo &` that detaches) keep running after a shutdown. Do not start processes that outlive the command.
+- **Only the process group is killed.** Processes that leave it (`setsid`, daemons, `nohup`, `foo &` that detaches) keep running after a shutdown. Do not start processes that outlive the command. One that keeps the command's stdout or stderr open also keeps two of syncdirector's threads and pipes open for the life of the instance.
 - **A command must wait for its children.** A background process still running when the command exits is killed, and the action fails.
 - **Work on other hosts is the command's own.** Killing a local `ssh` closes its session, but the remote command is not signalled unless it has a terminal. Use `ssh -tt` so that the remote command gets `SIGHUP` when the session closes, or make the remote work safe to overlap.
 - **SSH in commands is not syncdirector's.** A command's `ssh` and `rsync` use the service user's `~/.ssh/config` and keys, not `hosts`.
@@ -302,7 +302,7 @@ kill -HUP "$(cat "$PID_FILE_DIR/syncdirector-$INSTANCE_ID.pid")"
 
 A second `SIGTERM` or `SIGINT` means "exit now": the running action's process group is killed with `KILL`, and the instance exits 1 at once, without the linger. Its locks are abandoned.
 
-`kill_grace` may be at most half of the shutdown timeout, so that a job has time to release its locks after the kill. A `release_wait_time` close to the shutdown timeout leaves one release attempt per lock during a shutdown.
+`kill_grace` may be at most half of the shutdown timeout, so that a job has some time left to release its locks after the kill. A slow lock host can take longer: one remote attempt can take four `connect_timeout`s and a `lock_operation_timeout`. A `release_wait_time` close to the shutdown timeout leaves one release attempt per lock during a shutdown.
 
 ### systemd
 

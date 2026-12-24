@@ -257,8 +257,9 @@ class SyncDirector:
                     status = "acquire in progress"
                 else:
                     status = "not released"
+                # The job thread keeps running through the linger and can still release it.
                 job_locks.lock_logger(state).error(
-                    f"shutdown_timeout reached; lock {status}, left for a person"
+                    f"shutdown_timeout reached; lock {status}, may be left for a person"
                 )
                 metrics.LOCKS_LEFT.labels(
                     **job_locks.labels(state), reason="shutdown_timeout"
@@ -314,8 +315,8 @@ class SyncDirector:
     # Tick and job -------------------------------------------------------------
 
     def tick(self) -> None:
-        # A cron tick can fire before finish() stops the scheduler, and scheduler.shutdown(wait=False)
-        # does not cancel a tick already queued in the executor.
+        # A cron tick can fire before finish() stops the scheduler, and
+        # scheduler.shutdown(wait=False) does not cancel a tick already queued in the executor.
         if self.shutdown.is_set():
             self.logger.info("tick skipped: shutting down")
             return
