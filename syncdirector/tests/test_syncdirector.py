@@ -24,7 +24,7 @@ from syncdirector.lib import actions, config
 from syncdirector.lib.actions import group_alive
 from syncdirector.lib.config import EnvSettings
 from syncdirector.lib.enums import JobOutcome
-from syncdirector.lib.lock_runner import Op
+from syncdirector.lib.lock_runner import Operation
 from syncdirector.lib.lock_scripts import LockFileContents
 from syncdirector.lib.locks import JobLocks
 from syncdirector.lib.syncdirector import SyncDirector
@@ -109,9 +109,11 @@ class JobTest(SyncDirectorTestBase):
 
     def make(self, jobs: List[Dict[str, Any]], dry_run: bool = False) -> SyncDirector:
         env = EnvSettings(config_path="unused", dry_run=dry_run, run_once=True, log_level="INFO")
-        sd = SyncDirector(structlog.get_logger("syncdirector-test"), env, config.validate_config(
-            self.app_config(jobs)
-        ))
+        sd = SyncDirector(
+            structlog.get_logger("syncdirector-test"),
+            env,
+            config.validate_config(self.app_config(jobs)),
+        )
         self.addCleanup(self.kill_action, sd)
         return sd
 
@@ -201,7 +203,9 @@ class JobTest(SyncDirectorTestBase):
         ).render()
         with open(self.path("l1"), "w") as fh:
             fh.write(held)
-        sd = self.make([self.job("j1", [f"touch {self.path('m1')}"], [self.lock(acquire_timeout=1)])])
+        sd = self.make(
+            [self.job("j1", [f"touch {self.path('m1')}"], [self.lock(acquire_timeout=1)])]
+        )
         outcome, _ = self.run_job(sd)
         self.assertEqual(JobOutcome.LOCK_TIMEOUT, outcome)
         self.assertFalse(os.path.exists(self.path("m1")))
@@ -209,8 +213,9 @@ class JobTest(SyncDirectorTestBase):
 
     def test_unknown_outcome_leaves_locks(self):
         sd = self.make([self.job("j1", ["sleep 600"])])
-        with mock.patch.object(actions, "KILL_WAIT", 0), mock.patch.object(
-            actions, "group_alive", return_value=True
+        with (
+            mock.patch.object(actions, "KILL_WAIT", 0),
+            mock.patch.object(actions, "group_alive", return_value=True),
         ):
             sd.action_runner.kill_grace = 0
             thread, holder = self.run_job_in_thread(sd)
@@ -243,10 +248,10 @@ class JobTest(SyncDirectorTestBase):
 
         with self.subTest(msg="the group never empties"):
             sd = self.make([self.job("j2", ["sleep 600"])])
-            with mock.patch.object(
-                sd.shutdown, "wait", side_effect=raising_wait(sd.shutdown.wait)
-            ), mock.patch.object(actions, "KILL_WAIT", 0), mock.patch.object(
-                actions, "group_alive", return_value=True
+            with (
+                mock.patch.object(sd.shutdown, "wait", side_effect=raising_wait(sd.shutdown.wait)),
+                mock.patch.object(actions, "KILL_WAIT", 0),
+                mock.patch.object(actions, "group_alive", return_value=True),
             ):
                 sd.action_runner.kill_grace = 0
                 outcome, logs = self.run_job(sd)
@@ -279,9 +284,11 @@ class JobTest(SyncDirectorTestBase):
             os.kill(os.getpid(), signal.SIGTERM)
             return taken
 
-        with capture_logs() as logs, mock.patch.object(
-            sd, "take_pid_file", side_effect=take_pid_file
-        ), mock.patch.object(sd, "start_metrics") as start_metrics:
+        with (
+            capture_logs() as logs,
+            mock.patch.object(sd, "take_pid_file", side_effect=take_pid_file),
+            mock.patch.object(sd, "start_metrics") as start_metrics,
+        ):
             self.assertEqual(0, sd.run())
         start_metrics.assert_not_called()
         self.assertIsNone(sd.scheduler)
@@ -324,9 +331,11 @@ class JobTest(SyncDirectorTestBase):
         logged = [e for e in logs if e.get("event") == "dry-run; not running the action's command"]
         self.assertEqual(f"touch {self.path('m1')}", logged[0]["command"])
         output = [e["event"] for e in logs if e.get("component") == "stdout"]
-        self.assertTrue(wait_for(lambda: bool(output) or bool(
-            [e for e in logs if e.get("component") == "stdout"]
-        )))
+        self.assertTrue(
+            wait_for(
+                lambda: bool(output) or bool([e for e in logs if e.get("component") == "stdout"])
+            )
+        )
         output = [e["event"] for e in logs if e.get("component") == "stdout"]
         self.assertEqual(["syncdirector dry-run j1/a1"], output)
 
@@ -387,8 +396,8 @@ class JobTest(SyncDirectorTestBase):
         l1, l2, l3 = job_locks.states
         l1.acquired = True
         l2.acquired = True
-        l2.in_progress = Op.RELEASE
-        l3.in_progress = Op.ACQUIRE
+        l2.in_progress = Operation.RELEASE
+        l3.in_progress = Operation.ACQUIRE
         sd.job_locks = job_locks
         with capture_logs() as logs, mock.patch.object(os, "_exit", side_effect=ExitCalled):
             with self.assertRaises(ExitCalled):
@@ -450,8 +459,11 @@ class LifecycleTest(SyncDirectorTestBase):
     ) -> InstanceProcess:
         config_path = write_config(self.path("config.yaml"), self.app_config(jobs, **kwargs))
         instance = InstanceProcess(
-            config_path, self.path(f"instance-{uuid.uuid4().hex[:8]}.log"), run_once=run_once,
-            dry_run=dry_run, extra_env=extra_env,
+            config_path,
+            self.path(f"instance-{uuid.uuid4().hex[:8]}.log"),
+            run_once=run_once,
+            dry_run=dry_run,
+            extra_env=extra_env,
         )
         self.addCleanup(instance.kill)
         return instance
@@ -539,7 +551,14 @@ class LifecycleTest(SyncDirectorTestBase):
     def test_child_outlives_the_leader(self):
         done = self.path("child-done")
         instance = self.start(
-            [self.job("j1", [f"sh -c 'trap \"sleep 1; touch {done}; exit 0\" TERM; sleep 600 & wait' & wait"])]
+            [
+                self.job(
+                    "j1",
+                    [
+                        f"sh -c 'trap \"sleep 1; touch {done}; exit 0\" TERM; sleep 600 & wait' & wait"
+                    ],
+                )
+            ]
         )
         self.action_pgid(instance)
         time.sleep(0.5)
@@ -620,7 +639,9 @@ class LifecycleTest(SyncDirectorTestBase):
 
     def test_overlapping_cron_ticks(self):
         # The shortest cron schedule is a minute, so this test takes up to two.
-        instance = self.start([self.job("j1", ["sleep 600"])], run_once=False, cron_schedule="* * * * *")
+        instance = self.start(
+            [self.job("j1", ["sleep 600"])], run_once=False, cron_schedule="* * * * *"
+        )
         self.track_group(instance.wait_for_log("action start", timeout=65)["pgid"])
         instance.wait_for_log("tick skipped: the previous tick is still running", timeout=65)
         instance.signal(signal.SIGTERM)

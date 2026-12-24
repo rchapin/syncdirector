@@ -24,7 +24,7 @@ import syncdirector.lib.metrics as metrics
 from syncdirector.lib.actions import ActionRunner, ActionStatus, group_alive
 from syncdirector.lib.config import AppConfig, EnvSettings, JobConfig
 from syncdirector.lib.enums import JobOutcome
-from syncdirector.lib.lock_runner import LocalRunner, LockRunner, Op, RemoteRunner
+from syncdirector.lib.lock_runner import LocalRunner, LockRunner, Operation, RemoteRunner
 from syncdirector.lib.locks import JobLocks, Lock
 from syncdirector.lib.logging import Logger
 
@@ -245,10 +245,10 @@ class SyncDirector:
         job_locks = self.job_locks
         if job_locks is not None:
             for state in job_locks.unfinished():
-                if state.in_progress == Op.RELEASE:
+                if state.in_progress == Operation.RELEASE:
                     # That attempt may already have removed the lock file.
                     status = "release in progress"
-                elif state.in_progress == Op.ACQUIRE:
+                elif state.in_progress == Operation.ACQUIRE:
                     # That attempt may yet write the run's token.
                     status = "acquire in progress"
                 else:

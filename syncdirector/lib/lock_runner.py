@@ -23,18 +23,18 @@ CONNECT_TIMEOUT = 10
 LOCK_OPERATION_TIMEOUT = 30
 
 
-class Op(Enum):
+class Operation(Enum):
     ACQUIRE = "acquire"
     RELEASE = "release"
 
 
 # The status words each script reports, and the ERROR reasons it can give.
 STATUSES = {
-    Op.ACQUIRE: {"ACQUIRED", "HELD", "BUSY"},
-    Op.RELEASE: {"RELEASED", "NOTOURS", "ABSENT", "BUSY"},
+    Operation.ACQUIRE: {"ACQUIRED", "HELD", "BUSY"},
+    Operation.RELEASE: {"RELEASED", "NOTOURS", "ABSENT", "BUSY"},
 }
 ERROR_REASONS = {
-    Op.ACQUIRE: {
+    Operation.ACQUIRE: {
         "NOPARENT",
         "PERM",
         "MUTEX",
@@ -46,7 +46,7 @@ ERROR_REASONS = {
         "READ",
         "WRITE",
     },
-    Op.RELEASE: {"PERM", "MUTEX", "MUTEXNOTFILE", "NOTFILE", "RM", "READ"},
+    Operation.RELEASE: {"PERM", "MUTEX", "MUTEXNOTFILE", "NOTFILE", "RM", "READ"},
 }
 
 HOSTKEY = "HOSTKEY"
@@ -75,7 +75,7 @@ class AttemptResult:
         return self.result.startswith("TRANSIENT_")
 
 
-def parse_output(op: Op, returncode: int, stdout: str) -> AttemptResult:
+def parse_output(op: Operation, returncode: int, stdout: str) -> AttemptResult:
     """Classifies a script run that completed. A non-zero exit or bad output is transient."""
     if returncode != 0:
         return AttemptResult(TRANSIENT_OUTPUT, stdout, f"script exited {returncode}")
@@ -94,7 +94,7 @@ class LockRunner(ABC):
     """Runs one lock script on a lock host, once, and classifies the result."""
 
     @abstractmethod
-    def run(self, op: Op, argv: List[str]) -> AttemptResult:
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
         pass
 
 
@@ -113,7 +113,7 @@ class LocalRunner(LockRunner):
         )
         return result.returncode, result.stdout
 
-    def run(self, op: Op, argv: List[str]) -> AttemptResult:
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
         try:
             returncode, stdout = self.run_raw(argv)
         except subprocess.TimeoutExpired as e:
@@ -187,7 +187,7 @@ class RemoteRunner(LockRunner):
         finally:
             conn.close()
 
-    def run(self, op: Op, argv: List[str]) -> AttemptResult:
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
         try:
             returncode, stdout = self.run_raw(argv)
         except Exception as e:

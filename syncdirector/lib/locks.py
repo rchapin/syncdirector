@@ -20,7 +20,7 @@ from syncdirector.lib.lock_runner import (
     HOSTKEY,
     AttemptResult,
     LockRunner,
-    Op,
+    Operation,
 )
 from syncdirector.lib.lock_scripts import LockFileContents, acquire_argv, release_argv
 from syncdirector.lib.logging import Logger
@@ -67,7 +67,7 @@ class LockState:
     lock_host: str
     # The op of the attempt running now, if any, so that the main thread can tell at the shutdown
     # cap whether an attempt may yet change the lock file.
-    in_progress: Optional[Op] = None
+    in_progress: Optional[Operation] = None
     # Confirmed by ACQUIRED. Only such a lock is ever released.
     acquired: bool = False
     # Its release has ended: released, not ours, or given up.
@@ -140,8 +140,8 @@ class JobLocks:
             mode=self.mode,
         ).render()
 
-    def attempt(self, state: LockState, op: Op) -> AttemptResult:
-        if op == Op.ACQUIRE:
+    def attempt(self, state: LockState, op: Operation) -> AttemptResult:
+        if op == Operation.ACQUIRE:
             argv = acquire_argv(state.path, self.token, self.contents())
         else:
             argv = release_argv(state.path, self.token)
@@ -200,7 +200,7 @@ class JobLocks:
             if self.shutdown.is_set():
                 return stopped_by_shutdown()
 
-            result = self.attempt(state, Op.ACQUIRE)
+            result = self.attempt(state, Operation.ACQUIRE)
             if result.result == "ACQUIRED":
                 state.acquired = True
                 waited()
@@ -257,7 +257,7 @@ class JobLocks:
         deadline = time.monotonic() + lock.release_timeout
 
         while True:
-            result = self.attempt(state, Op.RELEASE)
+            result = self.attempt(state, Operation.RELEASE)
             if result.result == "RELEASED":
                 state.release_done = True
                 logger.info("lock released")
@@ -302,5 +302,5 @@ class JobLocks:
         return [
             s
             for s in self.states
-            if (s.acquired and not s.release_done) or s.in_progress == Op.ACQUIRE
+            if (s.acquired and not s.release_done) or s.in_progress == Operation.ACQUIRE
         ]

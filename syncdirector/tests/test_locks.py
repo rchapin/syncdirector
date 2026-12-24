@@ -22,7 +22,7 @@ from structlog.testing import capture_logs
 
 from syncdirector.lib import config
 from syncdirector.lib.enums import JobOutcome
-from syncdirector.lib.lock_runner import AttemptResult, LocalRunner, LockRunner, Op
+from syncdirector.lib.lock_runner import AttemptResult, LocalRunner, LockRunner, Operation
 from syncdirector.lib.lock_scripts import acquire_argv, release_argv
 from syncdirector.lib.locks import JobLocks
 from syncdirector.tests.lock_script_cases import C2
@@ -34,11 +34,11 @@ INSTANCE_ID = "test-instance"
 class LostResultRunner(LocalRunner):
     """Runs the script, then loses its result, for the ops given."""
 
-    def __init__(self, ops: Tuple[Op, ...], times: Optional[int] = None) -> None:
+    def __init__(self, ops: Tuple[Operation, ...], times: Optional[int] = None) -> None:
         self.ops = ops
         self.times = times
 
-    def run(self, op: Op, argv: List[str]) -> AttemptResult:
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
         result = super().run(op, argv)
         if op in self.ops and (self.times is None or self.times > 0):
             if self.times is not None:
@@ -50,13 +50,13 @@ class LostResultRunner(LocalRunner):
 class RaisingRunner(LocalRunner):
     """Raises from the first `times` attempts of `op`, before the script runs."""
 
-    def __init__(self, op: Op, exception: Exception, times: int = 1) -> None:
+    def __init__(self, op: Operation, exception: Exception, times: int = 1) -> None:
         self.op = op
         self.exception = exception
         self.times = times
-        self.current_op: Optional[Op] = None
+        self.current_op: Optional[Operation] = None
 
-    def run(self, op: Op, argv: List[str]) -> AttemptResult:
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
         self.current_op = op
         return super().run(op, argv)
 
@@ -71,10 +71,10 @@ class RecordingRunner(LockRunner):
     def __init__(self) -> None:
         self.calls: List[Tuple[str, str]] = []
 
-    def run(self, op: Op, argv: List[str]) -> AttemptResult:
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
         # argv is sh -c SCRIPT sh PATH TOKEN ...
         self.calls.append((op.value, argv[4]))
-        return AttemptResult("ACQUIRED" if op == Op.ACQUIRE else "RELEASED")
+        return AttemptResult("ACQUIRED" if op == Operation.ACQUIRE else "RELEASED")
 
 
 def lock_cfg(path: str, **kwargs) -> Dict[str, Any]:
@@ -143,11 +143,11 @@ class JobLocksTest(unittest.TestCase):
         )
         return 0 if value is None else value
 
-    def attempts(self, path: str, op: Op, result: str) -> float:
+    def attempts(self, path: str, op: Operation, result: str) -> float:
         return self.metric("syncdirector_lock_attempts_total", path, op=op.value, result=result)
 
     def hold(self, path: str, token: str = "T2", text: str = C2) -> None:
-        result = LocalRunner().run(Op.ACQUIRE, acquire_argv(path, token, text))
+        result = LocalRunner().run(Operation.ACQUIRE, acquire_argv(path, token, text))
         self.assertEqual("ACQUIRED", result.result)
 
     def read(self, path: str) -> str:
@@ -177,8 +177,8 @@ class JobLocksTest(unittest.TestCase):
         self.assertFalse(os.path.exists(a))
         self.assertFalse(os.path.exists(b))
         self.assertEqual([], locks.unfinished())
-        self.assertEqual(1, self.attempts(a, Op.ACQUIRE, "ACQUIRED"))
-        self.assertEqual(1, self.attempts(a, Op.RELEASE, "RELEASED"))
+        self.assertEqual(1, self.attempts(a, Operation.ACQUIRE, "ACQUIRED"))
+        self.assertEqual(1, self.attempts(a, Operation.RELEASE, "RELEASED"))
 
     def test_mutual_exclusion_under_contention(self):
         lock_path = self.path("contended")
@@ -230,7 +230,7 @@ for _ in range(10):
         elapsed = time.monotonic() - start
         # acquire_timeout plus one attempt.
         self.assertLess(elapsed, 2 + 1)
-        self.assertGreaterEqual(self.attempts(b, Op.ACQUIRE, "HELD"), 2)
+        self.assertGreaterEqual(self.attempts(b, Operation.ACQUIRE, "HELD"), 2)
         self.assertEqual(1, self.metric("syncdirector_lock_waits_timed_out_total", b))
         errors = [e for e in logs if e["log_level"] == "error"]
         self.assertEqual(1, len(errors))
@@ -241,33 +241,36 @@ for _ in range(10):
         self.assertFalse(locks.release_all())
         self.assertFalse(os.path.exists(a))
         self.assertEqual(before, self.read(b))
-        self.assertEqual(0, self.attempts(b, Op.RELEASE, "NOTOURS"))
+        self.assertEqual(0, self.attempts(b, Operation.RELEASE, "NOTOURS"))
 
     def test_busy_mutex_clears(self):
         a = self.path("a")
-        LocalRunner().run(Op.RELEASE, release_argv(a, "T0"))  # Creates the mutex file.
+        LocalRunner().run(Operation.RELEASE, release_argv(a, "T0"))  # Creates the mutex file.
         self.hold_mutex(a, 1.5)
         locks = self.job_locks([lock_cfg(a)], LocalRunner())
         with capture_logs() as logs:
             self.assertIsNone(locks.acquire_all())
-        self.assertGreaterEqual(self.attempts(a, Op.ACQUIRE, "BUSY"), 1)
+        self.assertGreaterEqual(self.attempts(a, Operation.ACQUIRE, "BUSY"), 1)
         busy = [e for e in logs if e.get("event") == "lock mutex busy"]
         self.assertIn("fuser", busy[0]["hint"])
         self.assertFalse(locks.release_all())
 
     def test_lost_acquire_result_at_the_end_of_the_wait(self):
         a = self.path("a")
-        locks = self.job_locks([lock_cfg(a, acquire_timeout=2)], LostResultRunner((Op.ACQUIRE,)))
+        locks = self.job_locks(
+            [lock_cfg(a, acquire_timeout=2)], LostResultRunner((Operation.ACQUIRE,))
+        )
         with capture_logs() as logs:
             self.assertEqual(JobOutcome.LOCK_TIMEOUT, locks.acquire_all())
         self.assertIn(f"token={self.token}\n", self.read(a))
         error = [e for e in logs if e["log_level"] == "error"][0]
-        self.assertEqual((a, self.token, "TRANSIENT_OTHER"), (
-            error["lock_path"], error["token"], error["last_result"]
-        ))
+        self.assertEqual(
+            (a, self.token, "TRANSIENT_OTHER"),
+            (error["lock_path"], error["token"], error["last_result"]),
+        )
         self.assertFalse(locks.release_all())
         self.assertIn(f"token={self.token}\n", self.read(a))
-        self.assertEqual(0, self.attempts(a, Op.RELEASE, "RELEASED"))
+        self.assertEqual(0, self.attempts(a, Operation.RELEASE, "RELEASED"))
 
     def test_error_write_after_mv(self):
         a = self.path("a")
@@ -281,7 +284,7 @@ for _ in range(10):
         locks = self.job_locks([lock_cfg(a)], LocalRunner())
         with mock.patch.dict(os.environ, {"PATH": f"{shim_dir}:{os.environ['PATH']}"}):
             self.assertEqual(JobOutcome.ACQUIRE_ERROR, locks.acquire_all())
-        self.assertEqual(1, self.attempts(a, Op.ACQUIRE, "ERROR_WRITE"))
+        self.assertEqual(1, self.attempts(a, Operation.ACQUIRE, "ERROR_WRITE"))
         self.assertIn(f"token={self.token}\n", self.read(a))
         self.assertFalse(locks.release_all())
         self.assertIn(f"token={self.token}\n", self.read(a))
@@ -311,23 +314,23 @@ for _ in range(10):
 
     def test_exception_in_release_is_retried(self):
         a, b = self.path("a"), self.path("b")
-        runner = RaisingRunner(Op.RELEASE, EOFError("injected"))
+        runner = RaisingRunner(Operation.RELEASE, EOFError("injected"))
         locks = self.job_locks([lock_cfg(a), lock_cfg(b)], runner)
         self.assertIsNone(locks.acquire_all())
         self.assertFalse(locks.release_all())
         self.assertFalse(os.path.exists(a))
         self.assertFalse(os.path.exists(b))
         # Released in reverse order, so b's first attempt raised.
-        self.assertEqual(1, self.attempts(b, Op.RELEASE, "TRANSIENT_OTHER"))
-        self.assertEqual(1, self.attempts(b, Op.RELEASE, "RELEASED"))
+        self.assertEqual(1, self.attempts(b, Operation.RELEASE, "TRANSIENT_OTHER"))
+        self.assertEqual(1, self.attempts(b, Operation.RELEASE, "RELEASED"))
 
     def test_lost_release_result(self):
         a = self.path("a")
-        locks = self.job_locks([lock_cfg(a)], LostResultRunner((Op.RELEASE,), times=1))
+        locks = self.job_locks([lock_cfg(a)], LostResultRunner((Operation.RELEASE,), times=1))
         self.assertIsNone(locks.acquire_all())
         self.assertFalse(locks.release_all())
-        self.assertEqual(1, self.attempts(a, Op.RELEASE, "TRANSIENT_OTHER"))
-        self.assertEqual(1, self.attempts(a, Op.RELEASE, "ABSENT"))
+        self.assertEqual(1, self.attempts(a, Operation.RELEASE, "TRANSIENT_OTHER"))
+        self.assertEqual(1, self.attempts(a, Operation.RELEASE, "ABSENT"))
         self.assertFalse(os.path.exists(a))
 
     def test_release_busy_clears(self):
@@ -336,7 +339,7 @@ for _ in range(10):
         self.assertIsNone(locks.acquire_all())
         self.hold_mutex(a, 1.5)
         self.assertFalse(locks.release_all())
-        self.assertGreaterEqual(self.attempts(a, Op.RELEASE, "BUSY"), 1)
+        self.assertGreaterEqual(self.attempts(a, Operation.RELEASE, "BUSY"), 1)
         self.assertFalse(os.path.exists(a))
 
     def test_release_perm_gives_up_at_once(self):
@@ -347,14 +350,14 @@ for _ in range(10):
         self.assertIsNone(locks.acquire_all())
         os.chmod(f"{a}.mutex", 0o444)
         self.assertTrue(locks.release_all())
-        self.assertEqual(1, self.attempts(a, Op.RELEASE, "ERROR_PERM"))
+        self.assertEqual(1, self.attempts(a, Operation.RELEASE, "ERROR_PERM"))
         self.assertEqual(1, self.metric("syncdirector_releases_given_up_total", a, reason="PERM"))
         self.assertIn(f"token={self.token}\n", self.read(a))
 
     def test_release_timeout(self):
         a = self.path("a")
         locks = self.job_locks(
-            [lock_cfg(a, release_timeout=1)], LostResultRunner((Op.RELEASE,))
+            [lock_cfg(a, release_timeout=1)], LostResultRunner((Operation.RELEASE,))
         )
         self.assertIsNone(locks.acquire_all())
         with capture_logs() as logs:
