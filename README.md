@@ -334,7 +334,7 @@ A metric records that something happened; which ones raise alarms is decided by 
 | `lock_waits_timed_out_total` | counter | `job_id`, `lock_host`, `lock_path` | `acquire_timeout` is reached |
 | `releases_given_up_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A release gives up. `reason` is `TIMEOUT`, `PERM`, `NOTFILE`, `MUTEXNOTFILE`, or `HOSTKEY` |
 | `locks_left_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A lock is left for a person. `reason` is `unknown_outcome` or `shutdown_timeout` |
-| `ticks_skipped_total` | counter | `reason` | A tick is skipped. `reason` is `in_progress` or `missed` |
+| `ticks_skipped_total` | counter | `reason` | A tick is skipped. `reason` is `in_progress` |
 
 The outcomes that need a person mostly happen during a shutdown, and the linger gives a scrape the chance to collect them; a scrape can still miss them, so these metrics are best effort and the log lines are the durable record. Start-up failures have no metric, since the instance exits before the metrics server is serving. Two rules catch an instance stopping however it stopped, including `SIGKILL` and the OOM killer:
 

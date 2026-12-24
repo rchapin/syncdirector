@@ -348,15 +348,6 @@ class JobTest(SyncDirectorTestBase):
         after = self.metric("syncdirector_ticks_skipped_total", reason="in_progress")
         self.assertEqual(before + 1, after)
 
-    def test_missed_tick_is_skipped(self):
-        sd = self.make([self.job("j1", ["true"])])
-        before = self.metric("syncdirector_ticks_skipped_total", reason="missed")
-        with capture_logs() as logs:
-            sd.on_missed(None)
-        self.assertIn("tick skipped: missed", [e["event"] for e in logs])
-        after = self.metric("syncdirector_ticks_skipped_total", reason="missed")
-        self.assertEqual(before + 1, after)
-
     def test_sighup_during_linger_is_logged(self):
         sd = self.make([self.job("j1", ["true"])])
 

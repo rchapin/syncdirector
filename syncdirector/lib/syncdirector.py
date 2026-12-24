@@ -215,7 +215,6 @@ class SyncDirector:
             job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1)
         )
         self.scheduler.add_listener(self.on_max_instances, events.EVENT_JOB_MAX_INSTANCES)
-        self.scheduler.add_listener(self.on_missed, events.EVENT_JOB_MISSED)
         self.scheduler.add_listener(
             self.on_job_done, events.EVENT_JOB_EXECUTED | events.EVENT_JOB_ERROR
         )
@@ -303,10 +302,6 @@ class SyncDirector:
         metrics.TICKS_SKIPPED.labels(
             instance_id=self.config.instance_id, reason="in_progress"
         ).inc()
-
-    def on_missed(self, event) -> None:
-        self.logger.warning("tick skipped: missed")
-        metrics.TICKS_SKIPPED.labels(instance_id=self.config.instance_id, reason="missed").inc()
 
     def on_job_done(self, event) -> None:
         if event.job_id == RUNONCE_JOB_ID:
