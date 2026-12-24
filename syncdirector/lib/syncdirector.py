@@ -187,8 +187,13 @@ class SyncDirector:
             return False
         # The pid file is never deleted: a start that opened it just before it was deleted would
         # lock the deleted file while another start locked a new one.
-        os.ftruncate(fd, 0)
-        os.write(fd, f"{os.getpid()}\n".encode())
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, f"{os.getpid()}\n".encode())
+        except OSError as e:
+            logger.error("cannot write pid file", exception=str(e))
+            os.close(fd)
+            return False
         self.pid_fd = fd
         logger.info("pid file taken")
         return True
