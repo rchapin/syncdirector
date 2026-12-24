@@ -219,13 +219,14 @@ Every abandoned lock needs a person. The causes include an instance killed with 
 
 ### Don't do this
 
-`syncdirector` does not check the filesystem a lock path is on, or which user a command runs as.
+`syncdirector` does not check the filesystem a lock path is on, which user a command runs as, or how it is itself started.
 
 - Don't put a lock path on a network or FUSE filesystem (NFS, SMB, sshfs): `flock` may not hold between clients there, which breaks mutual exclusion.
 - Don't put a lock path on tmpfs or ramfs (e.g. `/run`, `/tmp` on some systems): a reboot of the lock host deletes held locks.
 - Don't remove a mutex file (`path.mutex`). A new mutex file is a different `flock` target from the one a running lock operation holds, so removing it while any instance may run breaks mutual exclusion.
 - Don't put a symlink at a lock path, or at its `.tmp` or `.mutex` path: the lock scripts follow it and may overwrite its target.
 - Don't run a command, or any part of it, as another user (`sudo`, `su`, `runuser`, setuid programs). `syncdirector` may not be able to signal those processes, so a shutdown may not stop them, and the job leaves its locks for a person. Run `syncdirector` as the user the commands need.
+- Don't run `syncdirector` as PID 1, such as the entry point of a container with no init, or as a child subreaper. Processes an action leaves behind are then reparented to `syncdirector`, which never reaps them, so their zombies keep the action's process group alive and every kill ends with an unknown outcome that leaves the job's locks for a person. In a container, run it under an init (`docker run --init`, or `tini` as the entry point).
 
 ### Preparing SSH access to a lock host
 
