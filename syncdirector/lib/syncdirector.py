@@ -163,8 +163,9 @@ class SyncDirector:
         logger = self.logger.bind(pid_file=path)
         try:
             # Not truncated: another live instance's pid must be left as it is. O_NONBLOCK keeps a
-            # FIFO at the path from blocking the open.
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK, 0o644)
+            # FIFO at the path from blocking the open. O_NOFOLLOW stops a symlink placed at the path
+            # from redirecting the truncate and write to another file.
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | os.O_NOFOLLOW, 0o644)
         except OSError as e:
             logger.error("cannot open pid file", exception=str(e))
             return False

@@ -445,6 +445,18 @@ class JobTest(SyncDirectorTestBase):
             self.assertFalse(sd.take_pid_file())
         self.assertIn("pid file is not a regular file", [e["event"] for e in logs])
 
+    def test_pid_file_is_a_symlink(self):
+        target = os.path.join(self.pid_dir, "target")
+        with open(target, "w") as fh:
+            fh.write("unchanged\n")
+        os.symlink(target, self.pid_file)
+        sd = self.make([self.job("j1", ["true"])])
+        with capture_logs() as logs:
+            self.assertFalse(sd.take_pid_file())
+        self.assertIn("cannot open pid file", [e["event"] for e in logs])
+        with open(target) as fh:
+            self.assertEqual("unchanged\n", fh.read())
+
 
 class LifecycleTest(SyncDirectorTestBase):
     """Each instance runs as a separate OS process, to receive real signals."""
