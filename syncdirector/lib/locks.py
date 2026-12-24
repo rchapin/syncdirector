@@ -10,10 +10,10 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from threading import Event
-from typing import Callable, List, Optional, Union
+from typing import Callable, List, Optional
 
 import syncdirector.lib.metrics as metrics
-from syncdirector.lib.config import AppConfig, JobConfig, LocalLock, RemoteLock
+from syncdirector.lib.config import AppConfig, JobConfig, Lock, RemoteLock
 from syncdirector.lib.enums import JobOutcome
 from syncdirector.lib.lock_runner import (
     AUTH,
@@ -24,8 +24,6 @@ from syncdirector.lib.lock_runner import (
 )
 from syncdirector.lib.lock_scripts import LockFileContents, acquire_argv, release_argv
 from syncdirector.lib.logging import Logger
-
-Lock = Union[LocalLock, RemoteLock]
 
 # acquire results retried until acquire_timeout; transient results are too. Every other result
 # usually needs a person, and fails the job rather than holding up the instance's later jobs.

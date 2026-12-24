@@ -22,10 +22,10 @@ from prometheus_client import start_http_server
 import syncdirector.lib.config as cfg
 import syncdirector.lib.metrics as metrics
 from syncdirector.lib.actions import ActionRunner, ActionStatus, group_alive
-from syncdirector.lib.config import AppConfig, EnvSettings, JobConfig
+from syncdirector.lib.config import AppConfig, EnvSettings, JobConfig, Lock
 from syncdirector.lib.enums import JobOutcome
 from syncdirector.lib.lock_runner import LocalRunner, LockRunner, Operation, RemoteRunner
-from syncdirector.lib.locks import JobLocks, Lock
+from syncdirector.lib.locks import JobLocks
 from syncdirector.lib.logging import Logger
 
 RUNONCE_JOB_ID = "runonce"

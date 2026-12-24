@@ -256,7 +256,7 @@ class AppConfig(_Model):
         """The lock host of a local lock: socket.getfqdn(), lowercased."""
         return self._local_host
 
-    def lock_key(self, lock: Union[LocalLock, RemoteLock]) -> Tuple[str, str]:
+    def lock_key(self, lock: Lock) -> Tuple[str, str]:
         """(lock host, path): what a lock is known by across instances."""
         if isinstance(lock, RemoteLock):
             return self.hosts[lock.host].address, lock.path
