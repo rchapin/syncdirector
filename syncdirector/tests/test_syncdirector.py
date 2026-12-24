@@ -33,6 +33,7 @@ from syncdirector.lib.syncdirector import SyncDirector
 from syncdirector.tests.instance_process import InstanceProcess, free_port, write_config
 
 KILL_GRACE = 2
+LOCAL_HOST = "inst.example.com"
 # Long enough for a start-up, a job, and a shutdown.
 PROCESS_TIMEOUT = 30
 
@@ -85,6 +86,7 @@ class SyncDirectorTestBase(unittest.TestCase):
     def app_config(self, jobs: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:
         retval: Dict[str, Any] = dict(
             instance_id=self.instance_id,
+            local_host=LOCAL_HOST,
             cron_schedule="0 0 1 1 *",
             pid_file_dir=self.pid_dir,
             kill_grace=KILL_GRACE,
@@ -150,11 +152,10 @@ class JobTest(SyncDirectorTestBase):
         return self.metric("syncdirector_jobs_total", job_id=job_id, outcome=outcome.value)
 
     def locks_left(self, job_id: str, reason: str, name: str = "l1") -> float:
-        sd_host = config.validate_config(self.app_config([self.job("x", ["true"])])).local_host
         return self.metric(
             "syncdirector_locks_left_total",
             job_id=job_id,
-            lock_host=sd_host,
+            lock_host=LOCAL_HOST,
             lock_path=self.path(name),
             reason=reason,
         )

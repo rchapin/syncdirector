@@ -50,6 +50,11 @@ The config file is YAML. The annotated config below is a complete, representativ
 # across hosts is the operator's responsibility.
 instance_id: nightly-a
 
+# Required. This host's FQDN, in lowercase, with no `user@` or `:port`, written the same as every
+# other instance's config writes this host's address: it is the lock host of each local lock (see
+# "Multiple locks per job"), and the hostname in each lock file.
+local_host: inst01.example.com
+
 # Required. APScheduler's crontab syntax, which differs from standard cron: day-of-week 0-6 is
 # Monday to Sunday (names such as `sun` avoid confusion), and if both day-of-month and day-of-week
 # are given, both must match. Each tick runs every job once, serially, in config order. Jobs that
@@ -84,7 +89,8 @@ hosts:
     # Required.
     user: root
     # Required. The host's FQDN, in lowercase, with no `user@` or `:port`, written the same in
-    # every instance's config: it is part of the lock key (see "Multiple locks per job").
+    # every instance's config and as that host's own local_host: it is part of the lock key (see
+    # "Multiple locks per job").
     address: backup01.example.com
     # Optional; default 22.
     port: 22000
@@ -182,7 +188,7 @@ acquired_at=2026-12-20T14:03:07-05:00
 mode=run
 ```
 
-`token` decides ownership; the rest is for logs and for a person. `hostname` is the holder's instance host, as resolved at its start-up; `pid` is its `syncdirector` process; `acquired_at` is the instance host's local time; `mode` is `run` or `dry-run`.
+`token` decides ownership; the rest is for logs and for a person. `hostname` is the holder's `local_host`; `pid` is its `syncdirector` process; `acquired_at` is the instance host's local time; `mode` is `run` or `dry-run`.
 
 The scripts never replace or remove a file they cannot identify as a syncdirector lock, so a mistyped `path` that names some other file fails the job and leaves the file untouched.
 
@@ -196,7 +202,7 @@ The job releases its locks only once it knows that every action it started has s
 
 > **The order in which a job lists its locks has no effect.** Locks are acquired in order of their lock key, (lock host, `path`), so that jobs on different instances that list the same locks in a different order cannot deadlock.
 >
-> **Every instance must refer to a given lock by the same lock host and `path`.** Write every lock host's `address` as the name `socket.getfqdn()` returns on that host (`python3 -c 'import socket; print(socket.getfqdn())'`), in lowercase. A host written as its short name in one config and as its FQDN or an IP address in another gives the same lock two keys, and the two instances no longer exclude each other.
+> **Every instance must refer to a given lock by the same lock host and `path`.** Write each host the same way everywhere, as its FQDN in lowercase: as `local_host` in the config of each instance that runs on it, and as `address` in each `hosts` entry for it. A host written as its short name in one config and as its FQDN or an IP address in another gives the same lock two keys, and the two instances no longer exclude each other. syncdirector does not check this.
 >
 > **While a job waits for a lock, it holds the locks before it in lock key order.** Those locks stay unavailable to every other job, on any instance, for up to the job's `acquire_timeout` on the lock it is waiting for. Size the `acquire_timeout` of jobs that share a lock with a multi-lock job to allow for this.
 

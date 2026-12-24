@@ -5,7 +5,6 @@
 # All rights reserved.
 
 import posixpath
-import socket
 from dataclasses import dataclass
 from typing import Annotated, Any, Dict, List, Literal, Mapping, Tuple, Union
 
@@ -18,7 +17,6 @@ from pydantic import (
     Field,
     PrivateAttr,
     ValidationError,
-    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -106,6 +104,20 @@ class MetricsConfig(_Model):
     linger: Annotated[int, Field(ge=0)] = 30
 
 
+def check_host_name(v: str) -> str:
+    """The rules for a hosts entry's address, which local_host must also follow to match one."""
+    # OpenSSH lowercases the name it writes to known_hosts and Paramiko matches the name
+    # exactly as given, so a mixed-case address would fail its host key check on every attempt.
+    if v != v.lower():
+        raise ValueError(f"must be lowercase; got {v!r}")
+    # Fabric parses `user@` and `:port` out of the host and raises when user and port are also
+    # passed, as they always are, so such an address would fail every attempt. Two or more
+    # colons are an IPv6 address, which Fabric does not parse for a port.
+    if not v or "@" in v or v.count(":") == 1 or any(c.isspace() for c in v):
+        raise ValueError(f"must be a bare host name or IP address; got {v!r}")
+    return v
+
+
 class HostConfig(_Model):
     # Fabric falls back to the local login name for an empty user.
     user: Annotated[str, Field(min_length=1)]
@@ -116,16 +128,7 @@ class HostConfig(_Model):
     @field_validator("address")
     @classmethod
     def address_is_valid(cls, v: str) -> str:
-        # OpenSSH lowercases the name it writes to known_hosts and Paramiko matches the name
-        # exactly as given, so a mixed-case address would fail its host key check on every attempt.
-        if v != v.lower():
-            raise ValueError(f"must be lowercase; got {v!r}")
-        # Fabric parses `user@` and `:port` out of the host and raises when user and port are also
-        # passed, as they always are, so such an address would fail every attempt. Two or more
-        # colons are an IPv6 address, which Fabric does not parse for a port.
-        if "@" in v or v.count(":") == 1 or any(c.isspace() for c in v):
-            raise ValueError(f"must be a bare host name or IP address; got {v!r}")
-        return v
+        return check_host_name(v)
 
 
 class _LockBase(_Model):
@@ -188,6 +191,7 @@ class JobConfig(_Model):
 
 class AppConfig(_Model):
     instance_id: Id
+    local_host: str
     cron_schedule: str
     pid_file_dir: str = "/etc/syncdirector"
     kill_grace: Seconds = 10
@@ -195,7 +199,6 @@ class AppConfig(_Model):
     hosts: Dict[str, HostConfig] = Field(default_factory=dict)
     jobs: Annotated[List[JobConfig], Field(min_length=1)]
 
-    _local_host: str = PrivateAttr()
     _ssh_keys: Dict[str, paramiko.PKey] = PrivateAttr(default_factory=dict)
 
     @field_validator("cron_schedule")
@@ -215,11 +218,13 @@ class AppConfig(_Model):
             raise ValueError(f"must be at most half of shutdown_timeout ({SHUTDOWN_TIMEOUT}s)")
         return v
 
-    @model_validator(mode="after")
-    def check_jobs_and_locks(self, info: ValidationInfo) -> "AppConfig":
-        context = info.context or {}
-        self._local_host = context.get("local_host") or socket.getfqdn().lower()
+    @field_validator("local_host")
+    @classmethod
+    def local_host_is_valid(cls, v: str) -> str:
+        return check_host_name(v)
 
+    @model_validator(mode="after")
+    def check_jobs_and_locks(self) -> "AppConfig":
         job_ids = set()
         # Every lock key in the config, with where it is, for the nesting check.
         keys: List[Tuple[Tuple[str, str], str]] = []
@@ -251,16 +256,11 @@ class AppConfig(_Model):
                     )
         return self
 
-    @property
-    def local_host(self) -> str:
-        """The lock host of a local lock: socket.getfqdn(), lowercased."""
-        return self._local_host
-
     def lock_key(self, lock: Lock) -> Tuple[str, str]:
         """(lock host, path): what a lock is known by across instances."""
         if isinstance(lock, RemoteLock):
             return self.hosts[lock.host].address, lock.path
-        return self._local_host, lock.path
+        return self.local_host, lock.path
 
     def used_hosts(self) -> List[str]:
         """The names of the hosts entries that a lock refers to, in hosts order."""
@@ -294,12 +294,12 @@ class AppConfig(_Model):
                 ) from e
 
 
-def validate_config(data: Any, local_host: str | None = None) -> AppConfig:
+def validate_config(data: Any) -> AppConfig:
     """
     Validates a parsed config against the schema. Raises ConfigError naming each invalid field.
     """
     try:
-        return AppConfig.model_validate(data, context={"local_host": local_host})
+        return AppConfig.model_validate(data)
     except ValidationError as e:
         lines = []
         for error in e.errors():
@@ -308,13 +308,13 @@ def validate_config(data: Any, local_host: str | None = None) -> AppConfig:
         raise ConfigError("invalid config:\n" + "\n".join(lines)) from e
 
 
-def load_config(path: str, local_host: str | None = None) -> AppConfig:
+def load_config(path: str) -> AppConfig:
     """Reads, validates, and loads the SSH keys of the config file at path."""
     try:
         with open(path, "r") as fh:
             data = yaml.safe_load(fh)
     except (OSError, yaml.YAMLError) as e:
         raise ConfigError(f"cannot read config file {path}: {e}") from e
-    config = validate_config(data, local_host)
+    config = validate_config(data)
     config.load_ssh_keys()
     return config

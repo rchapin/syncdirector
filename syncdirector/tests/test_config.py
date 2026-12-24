@@ -55,6 +55,7 @@ def job(job_id: str, locks) -> Dict[str, Any]:
 def base_config() -> Dict[str, Any]:
     return dict(
         instance_id="nightly-a",
+        local_host=LOCAL_HOST,
         cron_schedule="0 2 * * *",
         hosts=dict(
             backup01=dict(
@@ -147,6 +148,23 @@ INVALID_CASES = [
     InvalidCase("instance_id bad chars", set_key("instance_id", "a b"), "instance_id: String"),
     InvalidCase("instance_id empty", set_key("instance_id", ""), "instance_id: String"),
     InvalidCase("instance_id not a string", set_key("instance_id", 1), "instance_id: Input"),
+    # local_host follows the address rules, which are tested under hosts.
+    InvalidCase("local_host missing", del_key("local_host"), "local_host: Field required"),
+    InvalidCase(
+        "local_host empty",
+        set_key("local_host", ""),
+        "local_host: Value error, must be a bare host name",
+    ),
+    InvalidCase(
+        "local_host not lowercase",
+        set_key("local_host", "Inst.example.com"),
+        "local_host: Value error, must be lowercase",
+    ),
+    InvalidCase(
+        "local_host with port",
+        set_key("local_host", "inst.example.com:22"),
+        "local_host: Value error, must be a bare host name",
+    ),
     # cron_schedule
     InvalidCase("cron_schedule missing", del_key("cron_schedule"), "cron_schedule: Field"),
     InvalidCase(
@@ -347,7 +365,7 @@ INVALID_CASES = [
 class ConfigTest(unittest.TestCase):
 
     def validate(self, c: Dict[str, Any]) -> config.AppConfig:
-        return config.validate_config(c, LOCAL_HOST)
+        return config.validate_config(c)
 
     def test_valid_config_and_defaults(self):
         actual = self.validate(base_config())
@@ -419,11 +437,6 @@ class ConfigTest(unittest.TestCase):
         c["hosts"]["backup01"]["address"] = "fd00::1"
         self.assertEqual("fd00::1", self.validate(c).hosts["backup01"].address)
 
-    def test_local_host_defaults_to_lowercased_fqdn(self):
-        with mock.patch.object(config.socket, "getfqdn", return_value="Inst.Example.COM"):
-            actual = config.validate_config(base_config())
-        self.assertEqual("inst.example.com", actual.local_host)
-
     def test_unused_hosts(self):
         c = base_config()
         c["hosts"]["unused"] = dict(user="root", address="unused.example.com", private_ssh_key="/x")
@@ -456,7 +469,7 @@ class SshKeyTest(unittest.TestCase):
     def config_with_key(self, path: str) -> config.AppConfig:
         c = base_config()
         c["hosts"]["backup01"]["private_ssh_key"] = path
-        return config.validate_config(c, LOCAL_HOST)
+        return config.validate_config(c)
 
     def test_loads_a_key(self):
         for suffix in ("SSH_IDENTITY_FILE", "SSH_IDENTITY_FILE_RSA", "SSH_IDENTITY_FILE_ECDSA"):
@@ -494,7 +507,7 @@ class SshKeyTest(unittest.TestCase):
             address="unused.example.com",
             private_ssh_key=os.path.join(self.tmp_dir, "missing"),
         )
-        actual = config.validate_config(c, LOCAL_HOST)
+        actual = config.validate_config(c)
         actual.load_ssh_keys()
         with self.assertRaises(KeyError):
             actual.ssh_key("unused")
@@ -503,7 +516,7 @@ class SshKeyTest(unittest.TestCase):
         c = base_config()
         c["hosts"]["backup01"]["private_ssh_key"] = self.key_file("SSH_IDENTITY_FILE")
         path = self.write_file("syncdirector.yaml", yaml.dump(c))
-        actual = config.load_config(path, LOCAL_HOST)
+        actual = config.load_config(path)
         self.assertIsNotNone(actual.ssh_key("backup01"))
 
     def test_load_config_unreadable_or_not_yaml(self):
@@ -514,7 +527,7 @@ class SshKeyTest(unittest.TestCase):
         for name, path in cases.items():
             with self.subTest(msg=name):
                 with self.assertRaises(ConfigError) as cm:
-                    config.load_config(path, LOCAL_HOST)
+                    config.load_config(path)
                 self.assertIn(f"cannot read config file {path}", str(cm.exception))
 
 

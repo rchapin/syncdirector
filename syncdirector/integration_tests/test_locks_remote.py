@@ -14,7 +14,11 @@ import paramiko
 import structlog
 from prometheus_client import REGISTRY
 
-from syncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
+from syncdirector.integration_tests.int_test_utils import (
+    LOCAL_HOST,
+    ContainerType,
+    IntegrationTestUtils,
+)
 from syncdirector.integration_tests.test_lock_scripts_remote import RemoteLockITBase
 from syncdirector.lib import config
 from syncdirector.lib.enums import JobOutcome
@@ -49,6 +53,7 @@ class RemoteJobLocksTest(RemoteLockITBase):
         c = config.validate_config(
             dict(
                 instance_id=INSTANCE_ID,
+                local_host=LOCAL_HOST,
                 cron_schedule="0 2 * * *",
                 hosts={
                     HOST_NAME: dict(

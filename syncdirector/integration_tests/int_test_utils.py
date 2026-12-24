@@ -45,6 +45,8 @@ WAIT_FOR_DOCKER_SSH_SLEEP_TIME = 1
 CONTAINER_SSH_PORT = 22
 SETUP_HINT = "run `./run-tests.sh --setup-only` to set up the test environment"
 INSTANCE_ID_DEFAULT = "test-instance"
+# The instances under test run on the test host; no container refers to it as a lock host.
+LOCAL_HOST = "test-host.example.com"
 
 
 def lock(path: str, host: Optional[str] = None, **kwargs) -> Dict[str, Any]:
@@ -305,6 +307,7 @@ class IntegrationTestUtils(object):
         """
         retval: Dict[str, Any] = dict(
             instance_id=instance_id,
+            local_host=LOCAL_HOST,
             cron_schedule="* * * * *",
             pid_file_dir=test_configs["pid_dir"],
             metrics=dict(port=int(test_configs["metrics_scraper_target_port"]), linger=0),

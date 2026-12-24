@@ -132,6 +132,7 @@ class JobLocksTest(unittest.TestCase):
         c = config.validate_config(
             dict(
                 instance_id=INSTANCE_ID,
+                local_host=LOCAL_HOST,
                 cron_schedule="0 2 * * *",
                 hosts=hosts or {},
                 jobs=[
@@ -142,7 +143,6 @@ class JobLocksTest(unittest.TestCase):
                     )
                 ],
             ),
-            LOCAL_HOST,
         )
         return JobLocks(
             logger=self.logger,

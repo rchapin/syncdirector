@@ -9,6 +9,11 @@
 # across hosts is the operator's responsibility.
 instance_id: nightly-a
 
+# Required. This host's FQDN, in lowercase, with no `user@` or `:port`, written the same as every
+# other instance's config writes this host's address: it is the lock host of each local lock (see
+# "Multiple locks per job"), and the hostname in each lock file.
+local_host: inst01.example.com
+
 # Required. APScheduler's crontab syntax, which differs from standard cron: day-of-week 0-6 is
 # Monday to Sunday (names such as `sun` avoid confusion), and if both day-of-month and day-of-week
 # are given, both must match. Each tick runs every job once, serially, in config order. Jobs that
@@ -43,7 +48,8 @@ hosts:
     # Required.
     user: root
     # Required. The host's FQDN, in lowercase, with no `user@` or `:port`, written the same in
-    # every instance's config: it is part of the lock key (see "Multiple locks per job").
+    # every instance's config and as that host's own local_host: it is part of the lock key (see
+    # "Multiple locks per job").
     address: backup01.example.com
     # Optional; default 22.
     port: 22000
