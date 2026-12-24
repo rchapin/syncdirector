@@ -78,6 +78,29 @@ class RecordingRunner(LockRunner):
         return AttemptResult("ACQUIRED" if op == Operation.ACQUIRE else "RELEASED")
 
 
+class StubRunner(LockRunner):
+    """Returns `result` for the first attempt of `op`, and success for every other attempt."""
+
+    def __init__(self, op: Operation, result: str) -> None:
+        self.op = op
+        self.result = result
+        self.attempts = {Operation.ACQUIRE: 0, Operation.RELEASE: 0}
+
+    def run(self, op: Operation, argv: List[str]) -> AttemptResult:
+        self.attempts[op] += 1
+        if op == self.op and self.attempts[op] == 1:
+            return AttemptResult(self.result)
+        return AttemptResult("ACQUIRED" if op == Operation.ACQUIRE else "RELEASED")
+
+
+TRANSIENT_RESULTS = [
+    "TRANSIENT_CONNECT",
+    "TRANSIENT_TIMEOUT",
+    "TRANSIENT_OUTPUT",
+    "TRANSIENT_OTHER",
+]
+
+
 def lock_cfg(path: str, **kwargs) -> Dict[str, Any]:
     retval = dict(
         type="local",
@@ -386,6 +409,49 @@ for _ in range(10):
         gave_up = [e for e in logs if e["log_level"] == "error"][0]
         self.assertEqual(self.token, gave_up["token"])
         self.assertEqual("TIMEOUT", gave_up["reason"])
+
+    @mock.patch("syncdirector.lib.locks.jittered", return_value=0)
+    def test_acquire_result_classes(self, _):
+        # Written out rather than taken from the code's own sets, so that a change to which
+        # results are retried fails here.
+        fails = [
+            f"ERROR_{reason}"
+            for reason in (
+                "NOPARENT",
+                "PERM",
+                "MUTEXNOTFILE",
+                "NOTFILE",
+                "TMPNOTFILE",
+                "FOREIGN",
+                "VERSION",
+                "READ",
+                "WRITE",
+            )
+        ] + ["HOSTKEY", "AUTH"]
+        retried = ["HELD", "BUSY", "ERROR_MUTEX"] + TRANSIENT_RESULTS
+        cases = [(r, JobOutcome.ACQUIRE_ERROR, 1) for r in fails]
+        cases += [(r, None, 2) for r in retried]
+        for result, outcome, attempts in cases:
+            with self.subTest(msg=result):
+                runner = StubRunner(Operation.ACQUIRE, result)
+                locks = self.job_locks([lock_cfg(self.path("a"))], runner)
+                self.assertEqual(outcome, locks.acquire_all())
+                self.assertEqual(attempts, runner.attempts[Operation.ACQUIRE])
+
+    @mock.patch("syncdirector.lib.locks.jittered", return_value=0)
+    def test_release_result_classes(self, _):
+        # Written out rather than taken from the code's own sets, so that a change to which
+        # results are retried fails here.
+        gives_up = ["ERROR_PERM", "ERROR_NOTFILE", "ERROR_MUTEXNOTFILE", "HOSTKEY"]
+        retried = ["ERROR_READ", "ERROR_RM", "ERROR_MUTEX", "BUSY", "AUTH"] + TRANSIENT_RESULTS
+        cases = [(r, True, 1) for r in gives_up] + [(r, False, 2) for r in retried]
+        for result, gave_up, attempts in cases:
+            with self.subTest(msg=result):
+                runner = StubRunner(Operation.RELEASE, result)
+                locks = self.job_locks([lock_cfg(self.path("a"))], runner)
+                self.assertIsNone(locks.acquire_all())
+                self.assertEqual(gave_up, locks.release_all())
+                self.assertEqual(attempts, runner.attempts[Operation.RELEASE])
 
     def test_lock_order(self):
         runner = RecordingRunner()
