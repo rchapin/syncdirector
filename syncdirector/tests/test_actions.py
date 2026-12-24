@@ -86,12 +86,6 @@ class ActionRunnerTest(unittest.TestCase):
         )
         return 0 if value is None else value
 
-    def running_since(self, action_id: str = "a1"):
-        return REGISTRY.get_sample_value(
-            "syncdirector_action_running_since_seconds",
-            dict(instance_id=INSTANCE_ID, job_id=self.job_id, action_id=action_id),
-        )
-
     # Cases --------------------------------------------------------------------
 
     def test_exit_codes(self):
@@ -243,15 +237,6 @@ class ActionRunnerTest(unittest.TestCase):
             result, _ = self.run_action("true")
         self.assertEqual((ActionStatus.FAILED, "start_error"), (result.status, result.reason))
         self.assertEqual(1, self.failures("start_error"))
-
-    def test_action_running_since(self):
-        thread, holder, _ = self.run_in_thread("sleep 600")
-        before = time.time()
-        self.assertTrue(wait_for(lambda: self.running_since() is not None))
-        self.assertLessEqual(self.running_since(), before)
-        self.shutdown.set()
-        thread.join(timeout=10)
-        self.assertIsNone(self.running_since())
 
 
 class LogStreamerTest(unittest.TestCase):

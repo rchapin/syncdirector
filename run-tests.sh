@@ -84,7 +84,14 @@ function export_env_vars {
   # with which we can ssh/rsync to the container to execute the tests
   export SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD=${SYNCDIRECTORINTTEST_CONTAINER_ROOT_PASSWD:-password123}
 
-  export SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS=${SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS:-10}
+  # Stepping through the code in a debugger outlasts the default, and an expired wait raises when
+  # nothing has gone wrong.
+  local waitfor_timeout_seconds=10
+  if [ "$DEV_SETUP" -eq 1 ]
+  then
+    waitfor_timeout_seconds=1000
+  fi
+  export SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS=${SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS:-$waitfor_timeout_seconds}
   export SYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL=${SYNCDIRECTORINTTEST_WAITFOR_POLL_INTERVAL:-0.5}
 
   export SYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_ADDR=${SYNCDIRECTORINTTEST_METRICS_SCRAPER_TARGET_ADDR:-localhost}

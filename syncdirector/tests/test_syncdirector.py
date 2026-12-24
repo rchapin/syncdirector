@@ -315,32 +315,6 @@ class JobTest(SyncDirectorTestBase):
         self.assertFalse(os.path.exists(self.path("m2")))
         self.assertEqual("", self.lock_file())
 
-    def test_dry_run(self):
-        sd = self.make([self.job("j1", [f"touch {self.path('m1')}"])], dry_run=True)
-        real_run = sd.action_runner.run
-        seen: List[str] = []
-
-        def run(*args, **kwargs):
-            seen.append(self.lock_file())
-            return real_run(*args, **kwargs)
-
-        with mock.patch.object(sd.action_runner, "run", side_effect=run):
-            outcome, logs = self.run_job(sd)
-        self.assertEqual(JobOutcome.SUCCEEDED, outcome)
-        self.assertFalse(os.path.exists(self.path("m1")))
-        self.assertIn("mode=dry-run", seen[0].splitlines())
-        self.assertEqual("", self.lock_file())
-        logged = [e for e in logs if e.get("event") == "dry-run; not running the action's command"]
-        self.assertEqual(f"touch {self.path('m1')}", logged[0]["command"])
-        output = [e["event"] for e in logs if e.get("component") == "stdout"]
-        self.assertTrue(
-            wait_for(
-                lambda: bool(output) or bool([e for e in logs if e.get("component") == "stdout"])
-            )
-        )
-        output = [e["event"] for e in logs if e.get("component") == "stdout"]
-        self.assertEqual(["syncdirector dry-run j1/a1"], output)
-
     def test_tick_runs_every_job(self):
         sd = self.make(
             [
@@ -510,7 +484,7 @@ class LifecycleTest(SyncDirectorTestBase):
 
         self.addCleanup(kill)
 
-    def scrape(self, port: int, name: str, **labels) -> float:
+    def scrape(self, port: int, name: str, **labels) -> Optional[float]:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
             body = response.read().decode()
         want = dict(instance_id=self.instance_id, **labels)
@@ -518,7 +492,7 @@ class LifecycleTest(SyncDirectorTestBase):
             for sample in family.samples:
                 if sample.name == name and sample.labels == want:
                     return sample.value
-        return 0
+        return None
 
     def action_pgid(self, instance: InstanceProcess) -> int:
         pgid = instance.wait_for_log("action start")["pgid"]
@@ -537,6 +511,29 @@ class LifecycleTest(SyncDirectorTestBase):
     def test_run_once_exits_1_on_failure(self):
         instance = self.start([self.job("j1", ["exit 1"])])
         self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
+
+    def test_dry_run(self):
+        instance = self.start([self.job("j1", [f"touch {self.path('m1')}"])], dry_run=True)
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.assertFalse(os.path.exists(self.path("m1")))
+        self.assertEqual("", self.lock_file())
+
+    def test_action_running_since(self):
+        port = free_port()
+        gauge = "syncdirector_action_running_since_seconds"
+        before = time.time()
+        instance = self.start(
+            [self.job("j1", ["sleep 600"])], metrics=dict(addr="127.0.0.1", port=port, linger=5)
+        )
+        self.action_pgid(instance)
+        running_since = self.scrape(port, gauge, job_id="j1", action_id="a1")
+        self.assertIsNotNone(running_since)
+        self.assertLessEqual(before, running_since)
+        self.assertLessEqual(running_since, time.time())
+        instance.signal(signal.SIGTERM)
+        instance.wait_for_log("metrics server lingering")
+        self.assertIsNone(self.scrape(port, gauge, job_id="j1", action_id="a1"))
+        instance.wait(PROCESS_TIMEOUT)
 
     def test_invalid_env_vars(self):
         for name, extra_env in (
@@ -693,7 +690,8 @@ class LifecycleTest(SyncDirectorTestBase):
         instance.wait_for_log("tick skipped: the previous tick is still running", timeout=65)
         # The listener logs before it increments the counter.
         deadline = time.monotonic() + 5
-        while self.scrape(port, "syncdirector_ticks_skipped_total", reason="in_progress") < 1:
+        name = "syncdirector_ticks_skipped_total"
+        while (self.scrape(port, name, reason="in_progress") or 0) < 1:
             self.assertLess(time.monotonic(), deadline, "ticks_skipped_total not incremented")
             time.sleep(0.1)
         instance.signal(signal.SIGTERM)

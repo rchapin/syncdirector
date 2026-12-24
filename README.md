@@ -486,7 +486,7 @@ From the root of the repo run:
 
     > If you do not see any tests listed or see an error in the panel check the **Output** Panel and select **Python** from the dropdown menu for any relevant error messages.
 
-1. Update env vars so that test timeouts don't result in Exceptions while you are stepping through the code. When running the whole test suite, the defaults in the `.env` file are fine. When stepping through the code in the IDE these timeouts can expire and throw Exceptions when nothing has yet gone wrong. To avoid this, edit the `.env` file and set `SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS=1000`. If you re-run `run-tests.sh --dev-setup` it will overwrite your changes to the `.env` file.
+1. `--dev-setup` sets `SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS` to 1000 in the `.env` file, rather than the default of 10, so that the tests' waits do not expire while you are stepping through the code. Export a different value before running it to override it. Re-running `run-tests.sh --dev-setup` overwrites any changes made to the `.env` file.
 
 ### Setting up to Develop in VSCode
 
