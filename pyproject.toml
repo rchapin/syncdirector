@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "syncdirector"
-version = "0.1.0"
+version = "0.0.1"
 authors = [{ name = "Ryan Chapin", email = "rchapin@nbinteractive.com" }]
 description = "A tool to orchestrate rsyncing of data between multiple machines and instances of syncdirector"
 license = { file = "LICENSE" }

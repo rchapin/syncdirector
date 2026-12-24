@@ -336,6 +336,8 @@ for _ in range(10):
         locks = self.job_locks([lock_cfg(a)], LocalRunner())
         self.assertEqual(JobOutcome.SHUTDOWN, locks.acquire_all())
         self.assertFalse(os.path.exists(a))
+        self.assertEqual(0, self.attempts(a, Operation.ACQUIRE, "ACQUIRED"))
+        self.assertEqual(0, self.metric("syncdirector_lock_wait_seconds_count", a))
 
     def test_shutdown_during_a_lock_wait(self):
         a, b = self.path("a"), self.path("b")
@@ -349,6 +351,8 @@ for _ in range(10):
         start = time.monotonic()
         self.assertEqual(JobOutcome.SHUTDOWN, locks.acquire_all())
         self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual(1, self.metric("syncdirector_lock_wait_seconds_count", a))
+        self.assertEqual(1, self.metric("syncdirector_lock_wait_seconds_count", b))
         self.assertFalse(locks.release_all())
         self.assertFalse(os.path.exists(a))
         self.assertEqual(before, self.read(b))

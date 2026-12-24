@@ -204,10 +204,12 @@ class JobLocks:
             logger.info("lock wait stopped by shutdown")
             return JobOutcome.SHUTDOWN
 
-        while True:
-            if self.shutdown.is_set():
-                return stopped_by_shutdown()
+        if self.shutdown.is_set():
+            # No attempt is made, so there is no wait to observe.
+            logger.info("lock attempt stopped by shutdown")
+            return JobOutcome.SHUTDOWN
 
+        while True:
             result = self.attempt(state, Operation.ACQUIRE)
             if result.result == "ACQUIRED":
                 waited()
@@ -242,6 +244,8 @@ class JobLocks:
                     **self.log_result_fields(result),
                 )
                 return JobOutcome.LOCK_TIMEOUT
+            if self.shutdown.is_set():
+                return stopped_by_shutdown()
 
     # Release ------------------------------------------------------------------
 
