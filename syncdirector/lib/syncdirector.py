@@ -232,8 +232,6 @@ class SyncDirector:
                 self.tick_requested = False
                 if self.run_once:
                     self.logger.info("SIGHUP ignored in run-once mode")
-                elif self.shutdown.is_set():
-                    self.logger.info("SIGHUP ignored during shutdown")
                 else:
                     self.logger.info("running a tick on SIGHUP")
                     # In a worker thread, so that the main thread stays free to enforce
