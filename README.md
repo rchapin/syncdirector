@@ -188,7 +188,7 @@ The scripts never replace or remove a file they cannot identify as a syncdirecto
 
 ### Release
 
-After the last action, or when the job stops early, the job releases each lock it acquired: the script removes the lock file only if it still holds this run's token. A busy mutex, a refused login, and transient errors are retried every `release_wait_time` seconds until `release_timeout`. An error that needs a person, such as a permissions error or a changed host key, gives up at once. A release that gives up leaves the lock, still holding the token, for a person.
+After the last action, or when the job stops early, the job releases each lock it acquired: the script removes the lock file only if it still holds this run's token. A busy mutex, a lock file that cannot be read or removed, a refused login, and transient errors are retried every `release_wait_time` seconds until `release_timeout`. An error that needs a person, such as a mutex file that cannot be written, a lock path that is not a regular file, or a changed host key, gives up at once. A release that gives up leaves the lock, still holding the token, for a person.
 
 The job releases its locks only once it knows that every action it started has stopped. If an action's outcome is unknown, its locks are left for a person, since releasing them would let another instance run alongside it.
 
