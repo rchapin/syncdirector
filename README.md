@@ -322,7 +322,7 @@ A metric records that something happened; which ones raise alarms is decided by 
 | `jobs_total` | counter | `job_id`, `outcome` | Once per job, at `job end`. `outcome` is `succeeded`, `action_failed`, `lock_timeout`, `acquire_error`, `exception`, `shutdown`, or `lock_left`, which overrides the others |
 | `job_duration_seconds` | histogram | `job_id` | At `job end`, whatever the outcome |
 | `action_failures_total` | counter | `job_id`, `action_id`, `reason` | An action fails. `reason` is `exit_code`, `left_processes`, or `start_error` |
-| `action_running_since_seconds` | gauge | `job_id`, `action_id` | The running action's start time (Unix seconds). The series is removed when the action ends |
+| `action_running_since_seconds` | gauge | `job_id`, `action_id` | The running action's start time (Unix seconds). The series is removed when `syncdirector` is done with the action, including when its outcome is unknown and it may still be running; `locks_left_total` records that case |
 | `lock_wait_seconds` | histogram | `job_id`, `lock_host`, `lock_path` | Once per lock, from its first acquire attempt to acquiring it or giving up |
 | `lock_attempts_total` | counter | `job_id`, `lock_host`, `lock_path`, `op`, `result` | Every acquire or release attempt. `op` is `acquire` or `release`; `result` is the status (`ACQUIRED`, `HELD`, `BUSY`, `RELEASED`, `NOTOURS`, `ABSENT`, or `ERROR_<reason>`), `HOSTKEY`, `AUTH`, or `TRANSIENT_CONNECT`, `TRANSIENT_TIMEOUT`, `TRANSIENT_OUTPUT`, or `TRANSIENT_OTHER` |
 | `lock_waits_timed_out_total` | counter | `job_id`, `lock_host`, `lock_path` | `acquire_timeout` is reached |
