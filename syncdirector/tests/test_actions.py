@@ -194,6 +194,21 @@ class ActionRunnerTest(unittest.TestCase):
                 result, _ = self.run_action("sleep 600")
             self.assertEqual(ActionStatus.UNKNOWN, result.status)
 
+    def test_exception_from_the_start_log(self):
+        logger = mock.Mock()
+
+        def info(event, **kwargs):
+            if event == "action start":
+                self.pgids.append(kwargs["pgid"])
+                raise RuntimeError("injected")
+
+        logger.bind.return_value.info.side_effect = info
+        self.runner.logger = logger
+        with self.assertRaises(RuntimeError):
+            self.runner.run(self.job_id, "a1", "sleep 600", "T1")
+        # The group was killed and seen empty before the exception left run().
+        self.assertIsNone(self.runner.proc)
+
     def test_processes_left_after_exit(self):
         pid_file = os.path.join(self.tmp_dir, "child.pid")
         result, logs = self.run_action(f"sleep 600 & echo $! > {pid_file}; exit 0")

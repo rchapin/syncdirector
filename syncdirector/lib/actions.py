@@ -120,10 +120,14 @@ class ActionRunner:
 
         self.proc = proc
         pgid = proc.pid
+        # Set before the try, as the finally removes it and remove raises for a label set that was
+        # never created.
         metrics.ACTION_RUNNING_SINCE.labels(**labels).set(time.time())
-        logger.info("action start", pgid=pgid)
         try:
+            # Everything after Popen that can raise is in this try, so that an exception kills the
+            # action rather than releasing its locks while it runs.
             try:
+                logger.info("action start", pgid=pgid)
                 for pipe, component in ((proc.stdout, "stdout"), (proc.stderr, "stderr")):
                     # Daemon threads, never joined: a process that left the group can hold the
                     # pipe open, and the reader would never see EOF.
@@ -139,20 +143,20 @@ class ActionRunner:
                         if self.kill(logger, proc):
                             return ActionResult(ActionStatus.SHUTDOWN)
                         return ActionResult(ActionStatus.UNKNOWN)
+
+                returncode = proc.returncode
+                if group_alive(pgid):
+                    # A background process left running may still be working on the shared data.
+                    logger.error("action exited and left processes in its group", pgid=pgid)
+                    metrics.ACTION_FAILURES.labels(**labels, reason="left_processes").inc()
+                    if self.kill(logger, proc):
+                        return ActionResult(ActionStatus.FAILED, "left_processes", returncode)
+                    return ActionResult(ActionStatus.UNKNOWN)
             except Exception:
-                # Not yet seen to exit, so it may still be running.
+                # Its group not yet seen empty, so it may still be running.
                 logger.exception("exception while running action", pgid=pgid)
                 if self.kill(logger, proc):
                     raise
-                return ActionResult(ActionStatus.UNKNOWN)
-
-            returncode = proc.returncode
-            if group_alive(pgid):
-                # A background process left running may still be working on the shared data.
-                logger.error("action exited and left processes in its group", pgid=pgid)
-                metrics.ACTION_FAILURES.labels(**labels, reason="left_processes").inc()
-                if self.kill(logger, proc):
-                    return ActionResult(ActionStatus.FAILED, "left_processes", returncode)
                 return ActionResult(ActionStatus.UNKNOWN)
 
             self.proc = None
