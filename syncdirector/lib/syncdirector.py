@@ -311,6 +311,11 @@ class SyncDirector:
     # Tick and job -------------------------------------------------------------
 
     def tick(self) -> None:
+        # A cron tick can fire before finish() stops the scheduler, and scheduler.shutdown(wait=False)
+        # does not cancel a tick already queued in the executor.
+        if self.shutdown.is_set():
+            self.logger.info("tick skipped: shutting down")
+            return
         if not self.tick_lock.acquire(blocking=False):
             self.logger.warning("tick skipped: another tick is in progress")
             metrics.TICKS_SKIPPED.labels(
