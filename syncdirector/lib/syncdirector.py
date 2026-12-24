@@ -277,6 +277,8 @@ class SyncDirector:
         # So that a scrape can collect the final counts.
         self.logger.info("metrics server lingering", seconds=self.config.metrics.linger)
         time.sleep(self.config.metrics.linger)
+        if self.tick_requested:
+            self.logger.info("SIGHUP ignored during shutdown")
 
     def stop_metrics(self) -> None:
         if self.metrics_server is not None:

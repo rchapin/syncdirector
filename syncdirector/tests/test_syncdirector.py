@@ -382,6 +382,16 @@ class JobTest(SyncDirectorTestBase):
         after = self.metric("syncdirector_ticks_skipped_total", reason="missed")
         self.assertEqual(before + 1, after)
 
+    def test_sighup_during_linger_is_logged(self):
+        sd = self.make([self.job("j1", ["true"])])
+
+        def sighup(_seconds):
+            sd.handle_sighup(signal.SIGHUP, None)
+
+        with capture_logs() as logs, mock.patch.object(time, "sleep", side_effect=sighup):
+            sd.linger()
+        self.assertIn("SIGHUP ignored during shutdown", [e["event"] for e in logs])
+
     def test_second_signal_after_action_ended(self):
         sd = self.make([self.job("j1", ["true"])])
         self.run_job(sd)
