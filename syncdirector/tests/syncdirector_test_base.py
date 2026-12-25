@@ -13,16 +13,16 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from syncdirector.lib.lock_scripts import LockFileContents
-from syncdirector.tests.instance_process import free_port
+from syncdirector.tests.instance_process import free_port, wait_timeout
 
 KILL_GRACE = 2
 LOCAL_HOST = "inst.example.com"
 # Long enough for a start-up, a job, and a shutdown.
-PROCESS_TIMEOUT = 30
+PROCESS_TIMEOUT = wait_timeout(30)
 
 
 def wait_for(condition, timeout: float = 10) -> bool:
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + wait_timeout(timeout)
     while not condition():
         if time.monotonic() >= deadline:
             return False

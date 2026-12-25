@@ -18,7 +18,12 @@ from prometheus_client.parser import text_string_to_metric_families
 
 from syncdirector.lib import actions, config
 from syncdirector.lib.actions import group_alive
-from syncdirector.tests.instance_process import InstanceProcess, free_port, write_config
+from syncdirector.tests.instance_process import (
+    InstanceProcess,
+    free_port,
+    wait_timeout,
+    write_config,
+)
 from syncdirector.tests.syncdirector_test_base import (
     KILL_GRACE,
     PROCESS_TIMEOUT,
@@ -59,7 +64,8 @@ class LifecycleTest(SyncDirectorTestBase):
         self.addCleanup(kill)
 
     def scrape(self, port: int, name: str, **labels) -> Optional[float]:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+        url = f"http://127.0.0.1:{port}/metrics"
+        with urllib.request.urlopen(url, timeout=wait_timeout(5)) as response:
             body = response.read().decode()
         want = dict(instance_id=self.instance_id, **labels)
         for family in text_string_to_metric_families(body):

@@ -30,10 +30,10 @@ from syncdirector.integration_tests.it_base import (
 )
 from syncdirector.lib.config import SHUTDOWN_TIMEOUT
 from syncdirector.lib.lock_scripts import LockFileContents
-from syncdirector.tests.instance_process import InstanceProcess, free_port
+from syncdirector.tests.instance_process import InstanceProcess, free_port, wait_timeout
 
 # Long enough for a start-up, a job, and a shutdown.
-PROCESS_TIMEOUT = 60
+PROCESS_TIMEOUT = wait_timeout(60)
 SECOND_INSTANCE_ID = "test-instance-2"
 REMOTE_HOST = "remote"
 REMOTE_LOCK_PATH = "/var/tmp/l1"
@@ -414,7 +414,8 @@ class ITSyncDirector(RemoteLockITBase):
         )
         instance.wait_for_log("metrics server started")
         # One request, with no retry: the server listens before the log line is written.
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as response:
+        url = f"http://127.0.0.1:{port}/metrics"
+        with urllib.request.urlopen(url, timeout=wait_timeout(5)) as response:
             self.assertEqual(200, response.status)
             self.assertIn("syncdirector_jobs_total", response.read().decode())
         instance.signal(signal.SIGTERM)

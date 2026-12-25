@@ -222,7 +222,11 @@ function setup {
     mkdir -p $dir
   done
 
-  create_test_env_file
+  # Only VS Code reads the .env file, and a test run's values would undo the dev setup's.
+  if [ "$env_type" == "dev" ];
+  then
+    create_test_env_file
+  fi
   build_docker_test_image
   create_virtenv $env_type
   echo "Test environment setup complete"

@@ -13,9 +13,10 @@ import unittest
 from typing import List, Tuple
 
 from syncdirector.lib.lock_scripts import LockFileContents
+from syncdirector.tests.instance_process import wait_timeout
 from syncdirector.tests.lock_script_cases import C1, C2, LockScriptCases, q
 
-TIMEOUT_SECONDS = 10
+TIMEOUT_SECONDS = wait_timeout(10)
 
 
 class LocalLockScriptTest(LockScriptCases, unittest.TestCase):
@@ -148,7 +149,7 @@ for _ in range(10):
         for p in procs:
             self.addCleanup(p.kill)
         for p in procs:
-            self.assertEqual(0, p.wait(timeout=120))
+            self.assertEqual(0, p.wait(timeout=wait_timeout(120)))
         intervals = sorted(
             tuple(map(float, line.split())) for line in self.read_lines(log_path)
         )

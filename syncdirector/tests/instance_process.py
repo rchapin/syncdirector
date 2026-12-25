@@ -21,6 +21,18 @@ import syncdirector.lib.config as cfg
 
 REPO_ROOT = str(Path(syncdirector.__file__).resolve().parent.parent)
 
+WAIT_TIMEOUT_ENV_VAR = "SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS"
+
+
+def wait_timeout(seconds: float) -> float:
+    """
+    How long a test waits for something that should happen: `seconds`, or the env var's value if
+    it is longer. A person paused in a debugger, in the test or in the instance under test, would
+    otherwise fail the test when nothing has gone wrong. Not for a timeout that a test asserts on.
+    """
+    override = os.environ.get(WAIT_TIMEOUT_ENV_VAR)
+    return max(seconds, float(override)) if override else seconds
+
 
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -106,7 +118,7 @@ class InstanceProcess:
         ]
 
     def wait_for_log(self, message: str, timeout: float = 30, **fields) -> Dict[str, Any]:
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + wait_timeout(timeout)
         while True:
             found = self.messages(message, **fields)
             if found:

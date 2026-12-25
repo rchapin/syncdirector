@@ -18,6 +18,7 @@ from syncdirector.lib import actions, config
 from syncdirector.lib.config import EnvSettings
 from syncdirector.lib.enums import JobOutcome
 from syncdirector.lib.syncdirector import SyncDirector
+from syncdirector.tests.instance_process import wait_timeout
 from syncdirector.tests.syncdirector_test_base import LOCAL_HOST, SyncDirectorTestBase, wait_for
 
 
@@ -88,7 +89,7 @@ class JobTest(SyncDirectorTestBase):
             sd.action_runner.kill_grace = 0
             thread, holder = self.run_job_in_thread(sd)
             sd.shutdown.set()
-            thread.join(timeout=10)
+            thread.join(timeout=wait_timeout(10))
         self.assertEqual(JobOutcome.LOCK_LEFT, holder["outcome"])
         self.assertIn(f"token={self.token(holder['logs'])}\n", self.lock_file())
         self.assertEqual(1, self.locks_left("j1", "unknown_outcome"))

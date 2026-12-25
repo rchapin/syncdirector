@@ -492,7 +492,7 @@ From the root of the repo run:
 
     > If you do not see any tests listed or see an error in the panel check the **Output** Panel and select **Python** from the dropdown menu for any relevant error messages.
 
-1. `--dev-setup` sets `SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS` to 1000 in the `.env` file, rather than the default of 10, so that the tests' waits do not expire while you are stepping through the code. Export a different value before running it to override it. Re-running `run-tests.sh --dev-setup` overwrites any changes made to the `.env` file.
+1. `--dev-setup` sets `SYNCDIRECTORINTTEST_WAITFOR_TIMEOUT_SECONDS` to 1000 in the `.env` file, rather than the default of 10, so that no wait in the tests expires while you are stepping through the code, whether you are paused in the test or in the `syncdirector` instance under test, a child process that the debugger also attaches to. A test that checks how long something takes, such as a shutdown that must interrupt a lock wait, still fails if you pause inside it. Export a different value before running it to override it. Only `--dev-setup` writes the `.env` file, and re-running it overwrites any changes made to it.
 
 ### Setting up to Develop in VSCode
 
