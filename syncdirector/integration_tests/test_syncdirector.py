@@ -26,8 +26,8 @@ from syncdirector.integration_tests.it_base import (
     ExpectedData,
     ExpectedDir,
     ExpectedFile,
+    RemoteLockITBase,
 )
-from syncdirector.integration_tests.test_lock_scripts_remote import RemoteLockITBase
 from syncdirector.lib.config import SHUTDOWN_TIMEOUT
 from syncdirector.lib.lock_scripts import LockFileContents
 from syncdirector.tests.instance_process import InstanceProcess, free_port

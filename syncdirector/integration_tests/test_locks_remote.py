@@ -19,7 +19,7 @@ from syncdirector.integration_tests.int_test_utils import (
     ContainerType,
     IntegrationTestUtils,
 )
-from syncdirector.integration_tests.test_lock_scripts_remote import RemoteLockITBase
+from syncdirector.integration_tests.it_base import RemoteLockITBase
 from syncdirector.lib import config
 from syncdirector.lib.enums import JobOutcome
 from syncdirector.lib.lock_runner import RemoteRunner

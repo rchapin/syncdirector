@@ -14,11 +14,18 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, List, Set, Tuple
 
+import paramiko
 import psutil
 
-from syncdirector.integration_tests.int_test_utils import ContainerType, IntegrationTestUtils
+from syncdirector.integration_tests.int_test_utils import (
+    CONTAINER_SSH_PORT,
+    ContainerType,
+    IntegrationTestUtils,
+)
 from syncdirector.integration_tests.metrics_scraper import MetricsScraper, MetricsScraperCfg
 from syncdirector.lib import logging
+from syncdirector.lib.config import HostConfig
+from syncdirector.lib.lock_runner import RemoteRunner
 
 DOCKER_SSH_WAIT_TIME = 1
 
@@ -298,3 +305,46 @@ class ITBase(unittest.TestCase):
                 f"expected_files_num={expected_dir.files}, len(actual_files)={len(actual_files)}, "
                 f"actual_files={actual_files}",
             )
+
+
+class RemoteLockITBase(ITBase):
+    """
+    Starts the containers, and builds a RemoteRunner for a container as syncdirector does, with a
+    known_hosts holding the containers' host keys.
+    """
+
+    def setUp(self):
+        super().setUp()
+        # A cleanup rather than tearDown, so that it runs after the cleanups the tests register,
+        # which may still need the containers.
+        self.addCleanup(self.stop)
+        self.home_dir = self.make_instance_home()
+        self.known_hosts_path = os.path.join(self.home_dir, ".ssh", "known_hosts")
+
+    def stop(self) -> None:
+        self.metrics_scraper.shutdown()
+        IntegrationTestUtils.stop_docker_containers(self.logger, self.test_configs)
+
+    def host_config(self, container_type: ContainerType, key_path: str | None = None) -> HostConfig:
+        return HostConfig(
+            user="root",
+            address=self.test_configs[container_type.address_key],
+            port=CONTAINER_SSH_PORT,
+            private_ssh_key=key_path or self.test_configs["ssh_identity_file"],
+        )
+
+    def remote_runner(
+        self, container_type: ContainerType, key_path: str | None = None
+    ) -> RemoteRunner:
+        host = self.host_config(container_type, key_path)
+        return RemoteRunner(
+            host, paramiko.PKey.from_path(host.private_ssh_key), self.known_hosts_path
+        )
+
+    def container_shell(self, container_type: ContainerType, cmd: str) -> Tuple[int, str]:
+        conn = IntegrationTestUtils.get_test_docker_conn(self.test_configs, container_type)
+        try:
+            result = conn.run(cmd, warn=True, hide=True, in_stream=False)
+            return result.exited, result.stdout
+        finally:
+            conn.close()

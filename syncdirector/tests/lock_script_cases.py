@@ -43,6 +43,12 @@ class LockScriptCases(MixinBase):
     The lock script cases, run on a lock host through `shell` and `run_script`. Every file on the
     lock host is set up and checked with shell commands, so that the same cases run on the local
     host and in a container.
+
+    Each lock host is a TestCase that lists this class first, so that its setUp and cases come
+    first in the method resolution order, and implements `shell` and `run_script`:
+    `LocalLockScriptTest` (tests/test_lock_scripts.py) on the test host, and
+    `RemoteLockScriptTest` (integration_tests/test_lock_scripts_remote.py) in a container. Each
+    case therefore runs once on each. A case that only one lock host can run goes on that class.
     """
 
     @abstractmethod
@@ -51,7 +57,11 @@ class LockScriptCases(MixinBase):
 
     @abstractmethod
     def run_script(self, argv: List[str]) -> str:
-        """Runs a lock script as syncdirector does, returning its stdout."""
+        """
+        Runs a lock script as syncdirector does, returning its stdout. Fails the test on a
+        non-zero exit: the scripts exit 0 and report every result in their last line, so a
+        non-zero exit is a broken script.
+        """
 
     def setUp(self):
         rc, out = self.shell("mktemp -d")

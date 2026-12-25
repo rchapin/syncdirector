@@ -19,6 +19,7 @@ TIMEOUT_SECONDS = 10
 
 
 class LocalLockScriptTest(LockScriptCases, unittest.TestCase):
+    """The lock script cases on the test host, in a temp directory, with no containers."""
 
     def shell(self, cmd: str) -> Tuple[int, str]:
         result = subprocess.run(
