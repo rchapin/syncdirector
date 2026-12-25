@@ -398,7 +398,9 @@ class SyncDirector:
                 return JobOutcome.SHUTDOWN, False
             command = action.local_command
             if self.env.dry_run:
-                logger.info("dry-run; not running the action's command", command=command)
+                logger.info("dry-run; not running the action's command", action_id=action.id)
+                # Replaced, so that a dry-run runs only an echo, through the same path as a real
+                # command.
                 command = f'echo "syncdirector dry-run {job.id}/{action.id}"'
             result = self.action_runner.run(job.id, action.id, command, token)
             if result.status == ActionStatus.UNKNOWN:

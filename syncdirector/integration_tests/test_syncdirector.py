@@ -37,6 +37,7 @@ PROCESS_TIMEOUT = wait_timeout(60)
 SECOND_INSTANCE_ID = "test-instance-2"
 REMOTE_HOST = "remote"
 REMOTE_LOCK_PATH = "/var/tmp/l1"
+REMOTE_LOCK_PATH_2 = "/var/tmp/l2"
 
 TEST_SHELL_SCRIPT = """#!/bin/bash
 df
@@ -61,6 +62,7 @@ class ITSyncDirector(RemoteLockITBase):
         self,
         jobs: List[Dict[str, Any]],
         run_once: bool = True,
+        dry_run: bool = False,
         instance_id: str = INSTANCE_ID_DEFAULT,
         **kwargs,
     ) -> InstanceProcess:
@@ -73,7 +75,9 @@ class ITSyncDirector(RemoteLockITBase):
             self.test_configs, app_config, f"{name}.yaml"
         )
         log_path = os.path.join(self.test_configs["config_dir"], f"instance-{name}.log")
-        instance = InstanceProcess(config_path, log_path, home_dir=self.home_dir, run_once=run_once)
+        instance = InstanceProcess(
+            config_path, log_path, home_dir=self.home_dir, run_once=run_once, dry_run=dry_run
+        )
         self.addCleanup(instance.kill)
         return instance
 
@@ -229,6 +233,30 @@ class ITSyncDirector(RemoteLockITBase):
         self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.assertFalse(os.path.exists(self.local_lock_path))
         self.assertFalse(self.remote_exists(REMOTE_LOCK_PATH))
+
+    def test_dry_run_holds_real_remote_locks(self):
+        _, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
+        self.hold_remote_lock(REMOTE_LOCK_PATH_2)
+        # Lock key order acquires l1 before waiting on l2, which keeps l1 held while it is read.
+        instance = self.start(
+            [
+                job(
+                    "j1",
+                    [self.remote_lock(), lock(REMOTE_LOCK_PATH_2, host=REMOTE_HOST)],
+                    [action("a1", self.rsync_to_target(source_data_dir))],
+                )
+            ],
+            dry_run=True,
+        )
+        instance.wait_for_log("waiting for lock", last_result="HELD", lock_path=REMOTE_LOCK_PATH_2)
+        lines = self.remote_file(REMOTE_LOCK_PATH).splitlines()
+        self.assertIn(f"pid={instance.pid}", lines)
+        self.assertIn("mode=dry-run", lines)
+        self.container_shell(ContainerType.REMOTE, f"rm {REMOTE_LOCK_PATH_2}")
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.validate_post_conditions(self.nothing_synced())
+        self.assertFalse(self.remote_exists(REMOTE_LOCK_PATH))
+        self.assertFalse(self.remote_exists(REMOTE_LOCK_PATH_2))
 
     def test_runs_a_scheduled_job(self):
         expected_data, source_data_dir = self.get_default_test_data(DataLocation.LOCAL)

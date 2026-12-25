@@ -283,7 +283,7 @@ With `SYNCDIRECTOR_RUNONCE=1` the instance runs one tick and exits: 0 if every j
 
 ### Dry-run
 
-A dry-run is run-once mode with each action's command replaced by `echo "syncdirector dry-run <job>/<action>"`. Everything else is as in a real run-once: the pid file, the metrics server, every connection, every lock, and the exit code. The commands themselves, and any hosts they reach, are not checked; each action's real command is logged as written.
+A dry-run is run-once mode with each action's command replaced by `echo "syncdirector dry-run <job>/<action>"`. Everything else is as in a real run-once: the pid file, the metrics server, every connection, every lock, and the exit code. The commands themselves, and any hosts they reach, are not checked. Commands are not logged, since they can carry secrets.
 
 - **The instance must not be running.** A dry-run takes the same pid file, so it cannot run while an instance with this `instance_id` is running on this host.
 - **It holds real locks.** Other instances wait for them as for any other run. Its lock files carry `mode=dry-run`, so a waiter's logs show that the holder is a dry-run.

@@ -200,6 +200,23 @@ class LifecycleTest(SyncDirectorTestBase):
         self.assertFalse(os.path.exists(self.path("m1")))
         self.assertEqual("", self.lock_file())
 
+    def test_dry_run_holds_real_locks(self):
+        self.hold_lock("l2")
+        # Lock key order acquires l1 before waiting on l2, which keeps l1 held while it is read.
+        instance = self.start(
+            [self.job("j1", [f"touch {self.path('m1')}"], [self.lock("l1"), self.lock("l2")])],
+            dry_run=True,
+        )
+        instance.wait_for_log("waiting for lock", last_result="HELD")
+        lines = self.lock_file("l1").splitlines()
+        self.assertIn(f"pid={instance.pid}", lines)
+        self.assertIn("mode=dry-run", lines)
+        os.remove(self.path("l2"))
+        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
+        self.assertFalse(os.path.exists(self.path("m1")))
+        self.assertEqual("", self.lock_file("l1"))
+        self.assertEqual("", self.lock_file("l2"))
+
     def test_action_running_since(self):
         port = free_port()
         gauge = "syncdirector_action_running_since_seconds"
