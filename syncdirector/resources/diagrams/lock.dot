@@ -1,0 +1,98 @@
+// This software is released under the Revised BSD License.
+// See LICENSE for details
+//
+// Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
+// All rights reserved.
+
+// The lock scripts on the lock host. Each runs as one sh -c under an exclusive flock on path.mutex;
+// the kernel drops the flock when the script exits, however it exits.
+digraph lock {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=11, nodesep=0.4, ranksep=0.35, bgcolor="white"];
+  node  [shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555", fontname="Helvetica", fontsize=10];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  subgraph cluster_acquire {
+    label="acquire.sh LOCK TOKEN CONTENTS"; style="rounded,dashed"; color="#555555"; fontsize=11;
+    a_start   [label="acquire", shape=oval, fillcolor="#6aa8ff"];
+    a_parent  [label="parent dir exists?", shape=diamond, fillcolor="#ffd633"];
+    a_mexists [label="path.mutex exists?", shape=diamond, fillcolor="#ffd633"];
+    a_mfile   [label="path.mutex a regular,\nwritable file?", shape=diamond, fillcolor="#ffd633"];
+    a_dirperm [label="parent dir writable?", shape=diamond, fillcolor="#ffd633"];
+    a_mutex   [label="open path.mutex for append\n(creating it on first use);\nflock -n", fillcolor="#5cc95c"];
+    a_busy    [label="BUSY\n(retried)", shape=oval, fillcolor="#ff9f1c"];
+    a_exists  [label="lock file exists?", shape=diamond, fillcolor="#ffd633"];
+    a_valid   [label="regular file with\nmagic line?", shape=diamond, fillcolor="#ffd633"];
+    a_ours    [label="holds our token?", shape=diamond, fillcolor="#ffd633"];
+    a_tmp     [label="path.tmp absent or\na regular file?", shape=diamond, fillcolor="#ffd633"];
+    a_write   [label="write path.tmp; sync it;\nmv it over the lock file;\nsync the lock file\nand its directory", fillcolor="#5cc95c"];
+    a_ok      [label="ACQUIRED", shape=oval, fillcolor="#6aa8ff"];
+    a_held    [label="print contents;\nHELD\n(retried)", shape=oval, fillcolor="#ff9f1c"];
+    a_retry   [label="ERROR MUTEX\n(retried)", shape=oval, fillcolor="#ff9f1c"];
+    a_fatal   [label="ERROR NOPARENT / PERM / MUTEXNOTFILE /\nNOTFILE / TMPNOTFILE / FOREIGN / VERSION / READ\n(not retried; job fails; nothing changed)", shape=oval, fillcolor="#ff6b6b"];
+    a_wfail   [label="ERROR WRITE\n(not retried; job fails;\nlock file may hold our token)", shape=oval, fillcolor="#ff6b6b"];
+
+    a_start -> a_parent;
+    a_parent -> a_fatal   [label="no"];
+    a_parent -> a_mexists [label="yes"];
+    a_mexists -> a_mfile  [label="yes"];
+    a_mexists -> a_dirperm [label="no"];
+    a_mfile -> a_fatal    [label="no"];
+    a_mfile -> a_mutex    [label="yes"];
+    a_dirperm -> a_fatal  [label="no"];
+    a_dirperm -> a_mutex  [label="yes"];
+    a_mutex -> a_exists   [label="granted"];
+    a_mutex -> a_busy     [label="not granted"];
+    a_mutex -> a_retry    [label="open failed"];
+    a_exists -> a_tmp     [label="no"];
+    a_exists -> a_valid   [label="yes"];
+    a_valid -> a_fatal    [label="no"];
+    a_valid -> a_fatal    [label="unreadable"];
+    a_valid -> a_ours     [label="yes"];
+    a_ours -> a_tmp       [label="yes: earlier\nresult was lost"];
+    a_ours -> a_held      [label="no"];
+    a_ours -> a_fatal     [label="unreadable"];
+    a_tmp -> a_fatal      [label="no"];
+    a_tmp -> a_write      [label="yes"];
+    a_write -> a_ok       [label="ok"];
+    a_write -> a_wfail    [label="failed"];
+  }
+
+  subgraph cluster_release {
+    label="release.sh LOCK TOKEN"; style="rounded,dashed"; color="#555555"; fontsize=11;
+    r_start   [label="release", shape=oval, fillcolor="#6aa8ff"];
+    r_mexists [label="path.mutex exists?", shape=diamond, fillcolor="#ffd633"];
+    r_mfile   [label="path.mutex a regular,\nwritable file?", shape=diamond, fillcolor="#ffd633"];
+    r_dirperm [label="parent dir writable?", shape=diamond, fillcolor="#ffd633"];
+    r_mutex   [label="open path.mutex for append\n(creating it);\nflock -n", fillcolor="#5cc95c"];
+    r_fatal   [label="ERROR PERM / MUTEXNOTFILE / NOTFILE\n(not retried; release gives up)", shape=oval, fillcolor="#ff6b6b"];
+    r_busy    [label="BUSY\n(retried)", shape=oval, fillcolor="#ff9f1c"];
+    r_exists  [label="lock file exists?", shape=diamond, fillcolor="#ffd633"];
+    r_file    [label="regular file?", shape=diamond, fillcolor="#ffd633"];
+    r_ours    [label="holds our token?", shape=diamond, fillcolor="#ffd633"];
+    r_rm      [label="rm the lock file", fillcolor="#5cc95c"];
+    r_ok      [label="RELEASED", shape=oval, fillcolor="#6aa8ff"];
+    r_absent  [label="ABSENT\n(not retried)", shape=oval, fillcolor="#6aa8ff"];
+    r_notours [label="NOTOURS\n(left untouched;\nnot retried)", shape=oval, fillcolor="#6aa8ff"];
+    r_retry   [label="ERROR MUTEX / READ / RM\n(retried)", shape=oval, fillcolor="#ff9f1c"];
+
+    r_start -> r_mexists;
+    r_mexists -> r_mfile   [label="yes"];
+    r_mexists -> r_dirperm [label="no"];
+    r_mfile -> r_fatal     [label="no"];
+    r_mfile -> r_mutex     [label="yes"];
+    r_dirperm -> r_fatal   [label="no"];
+    r_dirperm -> r_mutex   [label="yes"];
+    r_mutex -> r_exists    [label="granted"];
+    r_mutex -> r_busy      [label="not granted"];
+    r_mutex -> r_retry     [label="open failed"];
+    r_exists -> r_absent   [label="no"];
+    r_exists -> r_file     [label="yes"];
+    r_file -> r_fatal      [label="no"];
+    r_file -> r_ours       [label="yes"];
+    r_ours -> r_rm         [label="yes"];
+    r_ours -> r_notours    [label="no"];
+    r_ours -> r_retry      [label="unreadable"];
+    r_rm -> r_ok           [label="ok"];
+    r_rm -> r_retry        [label="failed"];
+  }
+}

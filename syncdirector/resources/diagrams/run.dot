@@ -1,0 +1,120 @@
+// This software is released under the Revised BSD License.
+// See LICENSE for details
+//
+// Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
+// All rights reserved.
+
+// One tick: every job in config order, each job its own run. Each job acquires its locks, runs its local commands, and
+// releases its locks, all in the job thread.
+digraph run {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=11, nodesep=0.4, ranksep=0.4, bgcolor="white"];
+  node  [shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555", fontname="Helvetica", fontsize=10];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  begin     [label="tick starts\n(cron, SIGHUP, or run-once)", shape=oval, fillcolor="#6aa8ff"];
+  shutbegun [label="shutdown\nbegun?", shape=diamond, fillcolor="#ffd633"];
+  noop      [label="log; run no job", shape=oval, fillcolor="#6aa8ff"];
+  already   [label="tick already\nin progress?", shape=diamond, fillcolor="#ffd633"];
+  skiprun   [label="skip this tick;\nlog and metric", fillcolor="#ff6b6b"];
+  nextjob   [label="next job in config order?", shape=diamond, fillcolor="#ffd633"];
+  done      [label="tick complete;\n\"tick in progress\" released in finally", shape=oval, fillcolor="#6aa8ff"];
+
+  subgraph cluster_job {
+    label="one job (job thread)"; style="rounded,dashed"; color="#555555"; fontsize=11;
+
+    token     [label="make this run's token\n(one per job);\nlog job start"];
+
+    subgraph cluster_acquire {
+      label="acquire, locks in lock key order"; style="rounded"; color="#555555"; fontsize=10;
+      nextlock  [label="next lock?", shape=diamond, fillcolor="#ffd633"];
+      acquire   [label="run acquire.sh\n(local, or over a new\nSSH connection per attempt)", fillcolor="#5cc95c"];
+      result    [label="result?", shape=diamond, fillcolor="#ffd633"];
+      timedout  [label="acquire_timeout\nreached?", shape=diamond, fillcolor="#ffd633"];
+      wait      [label="wait acquire_wait_time\n× uniform(0.9, 1.1),\nat most to the deadline\n(woken by shutdown)"];
+      tofail    [label="log the holder's contents\n(or the last error);\nlock_waits_timed_out_total;\nskip the job", fillcolor="#ff6b6b"];
+      errfail   [label="log; fail the job\n(acquire_error)", fillcolor="#ff6b6b"];
+    }
+
+    subgraph cluster_actions {
+      label="actions, one at a time"; style="rounded"; color="#555555"; fontsize=10;
+      nextact   [label="next action, and\nno shutdown?", shape=diamond, fillcolor="#ffd633"];
+      start     [label="Popen bash -c <local_command>\nin a new process group", fillcolor="#5cc95c"];
+      poll      [label="poll every 0.5 s:\nexited, or shutdown?", shape=diamond, fillcolor="#ffd633"];
+      leftover  [label="process group\nempty?", shape=diamond, fillcolor="#ffd633"];
+      leftkill  [label="log; action_failures_total\n(left_processes); the action fails", fillcolor="#ff6b6b"];
+      exitcode  [label="exit code 0?", shape=diamond, fillcolor="#ffd633"];
+      abort     [label="abort the remaining actions;\nmetric", fillcolor="#ff6b6b"];
+      kill      [label="killpg TERM; wait kill_grace;\nkillpg KILL; wait kill_wait", fillcolor="#5cc95c"];
+      killed    [label="process group\nexited?", shape=diamond, fillcolor="#ffd633"];
+      unknown   [label="unknown outcome:\nlog, locks_left_total,\nleave the locks\n(a person clears them);\noutcome lock_left", fillcolor="#ff6b6b"];
+    }
+
+    subgraph cluster_release {
+      label="release (finally), each lock this run\nacquired, in reverse lock key order"; style="rounded"; color="#555555"; fontsize=10;
+      relnext   [label="next lock\nto release?", shape=diamond, fillcolor="#ffd633"];
+      release   [label="run release.sh", fillcolor="#5cc95c"];
+      relres    [label="result?", shape=diamond, fillcolor="#ffd633"];
+      notours   [label="not ours: warning log;\nnot retried"];
+      reltime   [label="release_timeout\nreached?", shape=diamond, fillcolor="#ffd633"];
+      relwait   [label="wait release_wait_time\n× uniform(0.9, 1.1),\nat most to the deadline"];
+      gaveup    [label="log release gave up;\nreleases_given_up_total (reason);\nlock is abandoned;\noutcome lock_left", fillcolor="#ff6b6b"];
+    }
+
+    jobend    [label="log job end"];
+  }
+
+  begin -> shutbegun;
+  shutbegun -> noop    [label="yes"];
+  shutbegun -> already [label="no"];
+  already -> skiprun [label="yes"];
+  already -> nextjob [label="no"];
+  nextjob -> done    [label="no more jobs"];
+  nextjob -> token   [label="yes"];
+
+  token -> nextlock;
+  nextlock -> acquire [label="yes"];
+  nextlock -> nextact [label="all held"];
+  nextlock -> relnext [label="shutdown"];
+  acquire -> result;
+  result -> nextlock  [label="ACQUIRED"];
+  result -> timedout  [label="HELD, BUSY,\nERROR MUTEX, or\ntransient error"];
+  result -> errfail   [label="ERROR NOPARENT / PERM /\nMUTEXNOTFILE / NOTFILE /\nTMPNOTFILE / FOREIGN /\nVERSION / READ / WRITE,\nor SSH HOSTKEY / AUTH"];
+  timedout -> tofail  [label="yes"];
+  timedout -> wait    [label="no"];
+  wait -> acquire     [label="no shutdown"];
+  wait -> relnext     [label="shutdown"];
+  tofail -> relnext;
+  errfail -> relnext;
+
+  nextact -> start    [label="yes"];
+  nextact -> relnext  [label="no"];
+  start -> poll;
+  start -> abort      [label="Popen raised:\naction_failures_total\n(start_error)"];
+  poll -> leftover    [label="exited"];
+  poll -> kill        [label="shutdown"];
+  leftover -> exitcode [label="yes"];
+  leftover -> leftkill [label="no"];
+  leftkill -> kill;
+  exitcode -> nextact [label="yes"];
+  exitcode -> abort   [label="no"];
+  abort -> relnext;
+  kill -> killed;
+  killed -> abort     [label="yes, after\nleft processes"];
+  killed -> relnext   [label="yes, on\nshutdown"];
+  killed -> unknown   [label="no"];
+  unknown -> jobend;
+
+  relnext -> release  [label="yes"];
+  relnext -> jobend   [label="no"];
+  release -> relres;
+  relres -> relnext   [label="RELEASED"];
+  relres -> notours   [label="NOTOURS /\nABSENT"];
+  relres -> reltime   [label="BUSY, ERROR MUTEX /\nREAD / RM, SSH AUTH,\nor transient error"];
+  relres -> gaveup    [label="ERROR PERM / NOTFILE /\nMUTEXNOTFILE, or SSH\nHOSTKEY"];
+  reltime -> gaveup   [label="yes"];
+  reltime -> relwait  [label="no"];
+  relwait -> release;
+  notours -> relnext;
+  gaveup -> relnext;
+  jobend -> nextjob;
+}

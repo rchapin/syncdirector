@@ -1,0 +1,40 @@
+// This software is released under the Revised BSD License.
+// See LICENSE for details
+//
+// Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
+// All rights reserved.
+
+// Two instances on different hosts sharing one lock on backup01. Only lock scripts go over SSH;
+// the commands run on each instance's own host.
+digraph coordination {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=11, nodesep=0.5, ranksep=0.8, bgcolor="white"];
+  node  [shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555", fontname="Helvetica", fontsize=10];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  subgraph cluster_laptop {
+    label="laptop01"; style="rounded"; color="#555555";
+    sd_laptop [label="syncdirector\n(nightly cron)", fillcolor="#6aa8ff"];
+    cmd_laptop [label="local_command:\nrsync to backup01"];
+  }
+
+  subgraph cluster_backup {
+    label="backup01 (lock host)"; style="rounded"; color="#555555";
+    sd_backup [label="syncdirector\n(weekly cron)", fillcolor="#6aa8ff"];
+    cmd_backup [label="local_command:\nrsync to backup-remote"];
+    lockfile  [label="/var/lib/syncdirector/locks/backup01\n(lock file: token, instance, job, ...)\n+ .mutex + .tmp", shape=note, fillcolor="#ffffff", penwidth=2];
+    data      [label="backup data", shape=cylinder, fillcolor="#5cc95c"];
+  }
+
+  subgraph cluster_remote {
+    label="backup-remote"; style="rounded"; color="#555555";
+    offsite [label="offsite copy", shape=cylinder, fillcolor="#5cc95c"];
+  }
+
+  sd_backup -> lockfile   [label="acquire / release\n(type: local, as user root)", color="#1f5fd6", fontcolor="#1f5fd6", style=bold];
+  sd_laptop -> lockfile   [label="acquire / release over SSH\n(type: remote, host: backup01,\nuser: root)", color="#d62828", fontcolor="#d62828", style=bold];
+  sd_backup -> cmd_backup [label="runs while\nholding the lock"];
+  sd_laptop -> cmd_laptop [label="runs while\nholding the lock"];
+  cmd_backup -> offsite;
+  data -> cmd_backup      [style=dashed];
+  cmd_laptop -> data;
+}

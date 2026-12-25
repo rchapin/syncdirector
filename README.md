@@ -522,3 +522,39 @@ pip-compile -v --no-emit-trusted-host --no-emit-index-url requirements_test.in
 #### Vulnerability Scanning
 
 If you have a [Safety](https://safetycli.com) account you can run `safety scan` to check for any dependency vulnerabilities.
+
+## Diagrams
+
+The sources are the `.dot` files in [syncdirector/resources/diagrams](syncdirector/resources/diagrams). After changing one, regenerate the SVGs with that directory's `render.sh`, which needs Graphviz's `dot`.
+
+The colors mean:
+
+- **Blue**: start, end, or success.
+- **Green**: touches files, processes, or hosts.
+- **Yellow**: a decision.
+- **Orange**: a signal, or a result that is retried.
+- **Red**: a skip, a failure, or something left for a person.
+
+### Process lifecycle
+
+Start-up, scheduling, signals, and shutdown (see [Running](#running)).
+
+![Process lifecycle](syncdirector/resources/diagrams/lifecycle.svg)
+
+### One tick
+
+Every job, in config order, acquires its locks, runs its actions, and releases the locks it acquired (see [Locks](#locks) and [Local commands](#local-commands)).
+
+![One tick](syncdirector/resources/diagrams/run.svg)
+
+### Lock scripts
+
+What `acquire` and `release` do on the lock host, under the lock's mutex (see [Acquire](#acquire) and [Release](#release)).
+
+![Lock scripts](syncdirector/resources/diagrams/lock.svg)
+
+### Coordination across hosts
+
+The example from the [Overview](#overview): two instances on different hosts that list the same lock on `backup01`.
+
+![Coordination across hosts](syncdirector/resources/diagrams/coordination.svg)

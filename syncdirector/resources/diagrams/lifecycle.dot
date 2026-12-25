@@ -1,0 +1,89 @@
+// This software is released under the Revised BSD License.
+// See LICENSE for details
+//
+// Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
+// All rights reserved.
+
+// Process lifecycle: start-up, scheduling, signals and shutdown.
+digraph lifecycle {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=11, nodesep=0.4, ranksep=0.4, bgcolor="white"];
+  node  [shape=box, style="rounded,filled", fillcolor="#ffffff", color="#555555", fontname="Helvetica", fontsize=10];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  start     [label="syncdirector starts\n(systemd unit instance)", shape=oval, fillcolor="#6aa8ff"];
+  env       [label="read SYNCDIRECTOR_* env vars"];
+  envok     [label="env vars valid?", shape=diamond, fillcolor="#ffd633"];
+  cfg       [label="load and validate the config\n(pydantic, extra=forbid)"];
+  cfgok     [label="config valid?", shape=diamond, fillcolor="#ffd633"];
+  pid       [label="open the pid file\n(pid_file_dir/syncdirector-<instance_id>.pid);\nflock LOCK_EX | LOCK_NB", fillcolor="#5cc95c"];
+  pidok     [label="opened and\nflock granted?", shape=diamond, fillcolor="#ffd633"];
+  fail      [label="exit 1", shape=oval, fillcolor="#ff6b6b"];
+  signals   [label="register SIGTERM, SIGINT,\nSIGHUP handlers\n(each only sets an event\nor a flag, except the second\nSIGTERM / SIGINT;\nbody wrapped in try/except)"];
+  early     [label="shutdown event\nalready set?", shape=diamond, fillcolor="#ffd633"];
+  earlyexit [label="log; exit 0", shape=oval, fillcolor="#6aa8ff"];
+  metrics   [label="start Prometheus metrics server\non metrics.addr:metrics.port"];
+  bindok    [label="bind\nfailed?", shape=diamond, fillcolor="#ffd633"];
+  bindfail  [label="log the address and port;\nexit 1", shape=oval, fillcolor="#ff6b6b"];
+  mode      [label="run-once\nor dry-run?", shape=diamond, fillcolor="#ffd633"];
+  cron      [label="schedule ticks on\ncron_schedule"];
+  once      [label="schedule a single\nrun now (dry-run: each\ncommand replaced by echo)"];
+  idle      [label="idle"];
+  run       [label="one tick: every job once\n(see \"One tick\")", fillcolor="#5cc95c"];
+
+  hup       [label="SIGHUP", shape=oval, fillcolor="#ff9f1c"];
+  hupflag   [label="set the \"tick requested\" flag;\nthe main thread's wait loop sees it"];
+  busy      [label="cron mode and\nnot shutting down?", shape=diamond, fillcolor="#ffd633"];
+  ignore    [label="log and ignore"];
+
+  term      [label="first SIGTERM / SIGINT", shape=oval, fillcolor="#ff9f1c"];
+  term2     [label="second SIGTERM / SIGINT", shape=oval, fillcolor="#ff9f1c"];
+
+  subgraph cluster_shutdown {
+    label="shutdown (main thread)"; style="rounded,dashed"; color="#555555"; fontsize=11;
+    flag      [label="set the shutdown event\n(the handler does nothing else)"];
+    jobsees   [label="job thread: stops waiting for locks,\nkills the running action,\nreleases its locks"];
+    waitrun   [label="wait for the tick to end\n(up to shutdown_timeout)", shape=diamond, fillcolor="#ffd633"];
+    stopm     [label="wait metrics.linger;\nstop the metrics server"];
+    capped    [label="log each lock: not released,\nacquire in progress, or\nrelease in progress;\nlocks_left_total (shutdown_timeout)", fillcolor="#ff6b6b"];
+    cappedstop [label="wait metrics.linger;\nstop the metrics server"];
+    hardexit  [label="os._exit(1)", shape=oval, fillcolor="#ff6b6b"];
+  }
+  now       [label="os.killpg(SIGKILL) on a running\naction (leader unreaped or group\nnot empty); os._exit(1);\nlocks are abandoned", fillcolor="#ff6b6b"];
+  exit      [label="process exits", shape=oval, fillcolor="#6aa8ff"];
+
+  start -> env -> envok;
+  envok -> fail   [label="no"];
+  envok -> cfg    [label="yes"];
+  cfg -> cfgok;
+  cfgok -> fail   [label="no"];
+  cfgok -> signals [label="yes"];
+  signals -> pid;
+  pid -> pidok;
+  pidok -> fail    [label="no: not a regular file,\nor another instance is live;\nthe pid file is left untouched"];
+  pidok -> early   [label="yes"];
+  early -> earlyexit [label="yes"];
+  early -> metrics [label="no"];
+  metrics -> bindok;
+  bindok -> bindfail [label="yes"];
+  bindok -> mode     [label="no"];
+  mode -> cron [label="no"];
+  mode -> once [label="yes"];
+  cron -> idle;
+  once -> idle;
+  idle -> run  [label="cron tick or\nrun-once trigger"];
+  run -> idle  [label="cron mode"];
+  run -> stopm [label="run-once mode:\ntick finished"];
+
+  hup -> hupflag -> busy;
+  busy -> run    [label="yes: hand a tick\nto the scheduler"];
+  busy -> ignore [label="no"];
+
+  term -> flag;
+  flag -> jobsees [style=dashed];
+  flag -> waitrun;
+  waitrun -> stopm  [label="tick ended"];
+  waitrun -> capped [label="timed out"];
+  stopm -> exit;
+  capped -> cappedstop -> hardexit;
+  term2 -> now -> exit;
+}
