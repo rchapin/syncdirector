@@ -98,9 +98,13 @@ class RemoteJobLocksTest(RemoteLockITBase):
     def attempts(self, op: str, result: str) -> float:
         return self.metric("syncdirector_lock_attempts_total", op=op, result=result)
 
+    def lock_exists(self) -> bool:
+        return self.container_shell(ContainerType.REMOTE, f"[ -e {LOCK_PATH} ]")[0] == 0
+
     def lock_file(self) -> str:
         rc, out = self.container_shell(ContainerType.REMOTE, f"cat {LOCK_PATH}")
-        return out if rc == 0 else ""
+        self.assertEqual(0, rc, f"cannot read {LOCK_PATH}")
+        return out
 
     def write_known_hosts(self, keys: Dict[str, paramiko.PKey]) -> None:
         host_keys = paramiko.HostKeys()
@@ -132,7 +136,7 @@ class RemoteJobLocksTest(RemoteLockITBase):
         self.assertIsNone(locks.acquire_all())
         self.assertIn(f"token={self.token}\n", self.lock_file())
         self.assertFalse(locks.release_all())
-        self.assertEqual("", self.lock_file())
+        self.assertFalse(self.lock_exists())
 
     def test_acquire_host_key_unknown(self):
         self.write_known_hosts({})
@@ -192,4 +196,4 @@ class RemoteJobLocksTest(RemoteLockITBase):
             self.assertIsNone(locks.acquire_all())
             self.assertIn(f"token={self.token}\n", self.lock_file())
             self.assertFalse(locks.release_all())
-        self.assertEqual("", self.lock_file())
+        self.assertFalse(self.lock_exists())
