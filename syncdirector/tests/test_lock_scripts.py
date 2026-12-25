@@ -4,7 +4,11 @@
 # Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
 # All rights reserved.
 
+import os
+import shutil
 import subprocess
+import sys
+import tempfile
 import unittest
 from typing import List, Tuple
 
@@ -100,3 +104,53 @@ class LockFileContentsTest(unittest.TestCase):
                 with self.assertRaises(ValueError) as cm:
                     self.contents(hostname=value).render()
                 self.assertIn("hostname", str(cm.exception))
+
+
+class MutualExclusionTest(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp(prefix="syncdirector-mutex-test-")
+        self.addCleanup(shutil.rmtree, self.tmp_dir, ignore_errors=True)
+
+    def read_lines(self, path: str) -> List[str]:
+        with open(path) as fh:
+            return fh.read().splitlines()
+
+    def test_mutual_exclusion_under_contention(self):
+        lock_path = os.path.join(self.tmp_dir, "contended")
+        log_path = os.path.join(self.tmp_dir, "intervals")
+        # Each process records its time in the lock with O_APPEND writes, which do not interleave.
+        child = f"""
+import os, sys, time
+sys.path.insert(0, {os.getcwd()!r})
+from syncdirector.lib.lock_runner import LocalRunner, Operation
+from syncdirector.lib.lock_scripts import acquire_argv, release_argv
+runner = LocalRunner()
+token = sys.argv[1]
+fd = os.open({log_path!r}, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+contents = "syncdirector-lock 1\\ntoken=" + token
+for _ in range(10):
+    while runner.run(Operation.ACQUIRE, acquire_argv({lock_path!r}, token, contents)).result != "ACQUIRED":
+        time.sleep(0.005)
+    enter = time.monotonic()
+    time.sleep(0.01)
+    leave = time.monotonic()
+    os.write(fd, f"{{enter}} {{leave}}\\n".encode())
+    # Another process's acquire may hold the mutex.
+    while (result := runner.run(Operation.RELEASE, release_argv({lock_path!r}, token)).result) == "BUSY":
+        time.sleep(0.005)
+    assert result == "RELEASED", result
+"""
+        procs = [
+            subprocess.Popen([sys.executable, "-c", child, f"T{i}"]) for i in range(4)
+        ]
+        for p in procs:
+            self.addCleanup(p.kill)
+        for p in procs:
+            self.assertEqual(0, p.wait(timeout=120))
+        intervals = sorted(
+            tuple(map(float, line.split())) for line in self.read_lines(log_path)
+        )
+        self.assertEqual(40, len(intervals))
+        for (_, leave), (enter, _) in zip(intervals, intervals[1:]):
+            self.assertLessEqual(leave, enter)

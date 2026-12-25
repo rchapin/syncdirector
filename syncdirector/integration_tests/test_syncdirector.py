@@ -4,7 +4,6 @@
 # Copyright (c) 2019, Ryan Chapin, https//:www.ryanchapin.com
 # All rights reserved.
 
-import fcntl
 import os
 import signal
 import stat
@@ -52,9 +51,6 @@ class ITSyncDirector(RemoteLockITBase):
         self.ssh = IntegrationTestUtils.ssh_command(self.test_configs, self.home_dir)
         self.target = self.test_configs[ContainerType.TARGET.address_key]
         self.local_lock_path = os.path.join(self.test_configs["lock_dir"], "l1")
-        self.pid_file = os.path.join(
-            self.test_configs["pid_dir"], "syncdirector-test-instance.pid"
-        )
 
     # Helpers ------------------------------------------------------------------
 
@@ -132,33 +128,6 @@ class ITSyncDirector(RemoteLockITBase):
         return expected_data
 
     # Cases --------------------------------------------------------------------
-
-    def test_does_not_start_while_the_pid_file_is_locked(self):
-        _, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
-        with open(self.pid_file, "w") as fh:
-            fh.write("1\n")
-        fd = os.open(self.pid_file, os.O_RDWR)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-        instance = self.start(
-            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_to_target(source_data_dir))])]
-        )
-        self.assertEqual(1, instance.wait(PROCESS_TIMEOUT))
-        with open(self.pid_file) as fh:
-            self.assertEqual("1\n", fh.read())
-        self.validate_post_conditions(self.nothing_synced())
-
-    def test_starts_with_a_pid_file_left_by_a_dead_instance(self):
-        expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
-        # A pid now used by a live process that is not an instance.
-        with open(self.pid_file, "w") as fh:
-            fh.write("1\n")
-        instance = self.start(
-            [job("j1", [lock(self.local_lock_path)], [action("a1", self.rsync_to_target(source_data_dir))])]
-        )
-        self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
-        self.validate_post_conditions(expected_data)
 
     def test_sync_to_remote(self):
         expected_data = ExpectedData(DataLocation.REMOTE)

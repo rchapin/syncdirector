@@ -38,7 +38,7 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 | holder | The run whose token is in the lock file. |
 | waiter | A run trying to acquire a lock that another run holds. |
 | abandoned lock | A lock file whose run has ended without releasing it. Only a person clears it. |
-| unknown outcome | An action not known to have stopped: its process group still has members after it was killed. The job leaves its locks for a person. |
+| unknown outcome | An action not known to have stopped: its process group still has members after it was killed, or the kill could not be completed. The job leaves its locks for a person. |
 
 ## Configuration
 
@@ -221,7 +221,7 @@ Every abandoned lock needs a person. The causes include an instance killed with 
 - Reachable over SSH directly from every instance host, at the `hosts` entry's `address` and `port`. `~/.ssh/config` is not read, so a lock host that can only be reached through a jump host or bastion (`ProxyJump`, `ProxyCommand`) is not supported.
 - Prepared for SSH from every instance host that uses it (see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host)).
 - The lock path's parent directory already exists. It is never created, so that a mistyped path is an error rather than a lock no other instance will ever see.
-- Every instance that uses a lock, local or remote, accesses its files as the same unix user: a remote instance as its `hosts` entry's `user`, and a local instance as the user `syncdirector` runs as on the lock host. The lock files are created under the user's default umask, so with a typical umask of `022` a second user cannot write the mutex file and every one of its jobs fails with `ERROR PERM`. With a sticky-bit parent directory only the user who owns a lock file can replace or remove it.
+- Every instance that uses a lock, local or remote, accesses its files as the same unix user: a remote instance as its `hosts` entry's `user`, and a local instance as the user `syncdirector` runs as on the lock host. Every instance must be able to open the mutex file for writing. The lock files are created under the user's default umask, so with a typical umask of `022` a second user cannot write the mutex file and every one of its jobs fails with `ERROR PERM`. With a sticky-bit parent directory only the user who owns a lock file can replace or remove it.
 
 ### Don't do this
 
@@ -275,7 +275,7 @@ Actions have no timeout. The `syncdirector_action_running_since_seconds` gauge h
 
 ## Running
 
-On start-up `syncdirector` logs `starting` with its mode, its `local_host` (the instance host's name in its lock keys), and the shutdown timeouts; takes its pid file, `pid_file_dir/syncdirector-<instance_id>.pid`; starts the metrics server; and starts the scheduler. It exits non-zero if another instance with the same `instance_id` is running on the host, or if its metrics port is already in use. A pid file left by an instance that crashed does not stop the next start. Logs are JSON lines on stdout; under `systemd`, read them with `journalctl -u <unit>`.
+On start-up `syncdirector` takes its pid file, `pid_file_dir/syncdirector-<instance_id>.pid`; starts the metrics server; and starts the scheduler. It exits non-zero if another instance with the same `instance_id` is running on the host, or if its metrics port is already in use. A pid file left by an instance that crashed does not stop the next start. Logs are JSON lines on stdout; under `systemd`, read them with `journalctl -u <unit>`.
 
 ### Run-once
 
