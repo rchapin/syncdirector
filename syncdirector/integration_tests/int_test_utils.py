@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 import docker
 import paramiko
 import yaml
+from docker.errors import ImageNotFound, NotFound
 from fabric import Config, Connection
 
 from syncdirector.lib.envvars import EnvVars
@@ -134,7 +135,7 @@ class IntegrationTestUtils(object):
         client = docker.from_env()
         try:
             client.images.get(image_name)
-        except docker.errors.ImageNotFound:
+        except ImageNotFound:
             return f"docker image {image_name} does not exist; {SETUP_HINT}"
         finally:
             client.close()
@@ -174,7 +175,7 @@ class IntegrationTestUtils(object):
         # such as remote2 for remote.
         try:
             container = docker_client.containers.get(container_name)
-        except docker.errors.NotFound:
+        except NotFound:
             return None, False
         return container, container.status == "running"
 

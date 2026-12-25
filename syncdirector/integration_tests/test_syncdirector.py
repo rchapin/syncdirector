@@ -11,7 +11,7 @@ import subprocess
 import time
 import urllib.request
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from syncdirector.integration_tests.int_test_utils import (
     INSTANCE_ID_DEFAULT,
@@ -108,16 +108,17 @@ class ITSyncDirector(RemoteLockITBase):
         )
         self.assertEqual(0, rc)
 
-    def remote_file(self, path: str) -> Optional[str]:
-        rc, out = self.container_shell(ContainerType.REMOTE, f"cat {path}")
-        return out if rc == 0 else None
+    def remote_exists(self, path: str) -> bool:
+        return self.container_shell(ContainerType.REMOTE, f"[ -e {path} ]")[0] == 0
 
-    def local_file(self, path: str) -> Optional[str]:
-        try:
-            with open(path) as fh:
-                return fh.read()
-        except FileNotFoundError:
-            return None
+    def remote_file(self, path: str) -> str:
+        rc, out = self.container_shell(ContainerType.REMOTE, f"cat {path}")
+        self.assertEqual(0, rc, f"cannot read {path}")
+        return out
+
+    def local_file(self, path: str) -> str:
+        with open(path) as fh:
+            return fh.read()
 
     def remote_lock(self, **kwargs) -> Dict[str, Any]:
         return lock(REMOTE_LOCK_PATH, host=REMOTE_HOST, **kwargs)
@@ -163,7 +164,7 @@ class ITSyncDirector(RemoteLockITBase):
         self.container_shell(ContainerType.REMOTE, f"rm {REMOTE_LOCK_PATH}")
         self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
         self.validate_post_conditions(expected_data)
-        self.assertIsNone(self.remote_file(REMOTE_LOCK_PATH))
+        self.assertFalse(self.remote_exists(REMOTE_LOCK_PATH))
 
     def test_waits_for_a_local_lock(self):
         expected_data, source_data_dir = self.get_default_test_data(DataLocation.REMOTE)
@@ -226,8 +227,8 @@ class ITSyncDirector(RemoteLockITBase):
             self.assertIn("mode=run", lines)
         open(go, "w").close()
         self.assertEqual(0, instance.wait(PROCESS_TIMEOUT))
-        self.assertIsNone(self.local_file(self.local_lock_path))
-        self.assertIsNone(self.remote_file(REMOTE_LOCK_PATH))
+        self.assertFalse(os.path.exists(self.local_lock_path))
+        self.assertFalse(self.remote_exists(REMOTE_LOCK_PATH))
 
     def test_runs_a_scheduled_job(self):
         expected_data, source_data_dir = self.get_default_test_data(DataLocation.LOCAL)
@@ -389,7 +390,7 @@ class ITSyncDirector(RemoteLockITBase):
             [f"start {first}", f"end {first}", f"start {second}", f"end {second}"], lines
         )
         self.assertTrue(instances[second].messages("waiting for lock", last_result="HELD"))
-        self.assertIsNone(self.remote_file(REMOTE_LOCK_PATH))
+        self.assertFalse(self.remote_exists(REMOTE_LOCK_PATH))
 
     def test_metrics_port_in_use(self):
         jobs = [job("j1", [lock(self.local_lock_path)], [action("a1", "true")])]

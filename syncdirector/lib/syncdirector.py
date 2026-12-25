@@ -136,8 +136,7 @@ class SyncDirector:
         if not self.start_metrics():
             return 1
 
-        self.start_scheduler()
-        self.wait()
+        self.wait(self.start_scheduler())
 
         if not self.shutdown.is_set():
             # The run-once tick has ended.
@@ -209,25 +208,27 @@ class SyncDirector:
         self.logger.info("metrics server started", address=addr, port=port)
         return True
 
-    def start_scheduler(self) -> None:
+    def start_scheduler(self) -> BackgroundScheduler:
         # A tick that fires late still runs, and several missed ticks become one.
-        self.scheduler = BackgroundScheduler(
+        scheduler = BackgroundScheduler(
             job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1)
         )
-        self.scheduler.add_listener(self.on_max_instances, events.EVENT_JOB_MAX_INSTANCES)
-        self.scheduler.add_listener(
+        self.scheduler = scheduler
+        scheduler.add_listener(self.on_max_instances, events.EVENT_JOB_MAX_INSTANCES)
+        scheduler.add_listener(
             self.on_job_done, events.EVENT_JOB_EXECUTED | events.EVENT_JOB_ERROR
         )
         if self.run_once:
-            self.scheduler.add_job(self.tick, id=RUNONCE_JOB_ID)
+            scheduler.add_job(self.tick, id=RUNONCE_JOB_ID)
         else:
-            self.scheduler.add_job(
+            scheduler.add_job(
                 self.tick, CronTrigger.from_crontab(self.config.cron_schedule), id=CRON_JOB_ID
             )
-        self.scheduler.start()
+        scheduler.start()
         self.logger.info("scheduler started", cron_schedule=self.config.cron_schedule)
+        return scheduler
 
-    def wait(self) -> None:
+    def wait(self, scheduler: BackgroundScheduler) -> None:
         """The main thread's wait loop, until a shutdown or the end of the run-once tick."""
         while not self.shutdown.is_set():
             if self.run_once and self.tick_ended:
@@ -240,7 +241,7 @@ class SyncDirector:
                     self.logger.info("running a tick on SIGHUP")
                     # In a worker thread, so that the main thread stays free to enforce
                     # shutdown_timeout.
-                    self.scheduler.add_job(self.tick)
+                    scheduler.add_job(self.tick)
             time.sleep(WAIT_LOOP_INTERVAL)
 
     def shutdown_cap(self) -> None:
@@ -356,9 +357,11 @@ class SyncDirector:
         outcome = JobOutcome.EXCEPTION
         unknown = False
         try:
-            outcome = job_locks.acquire_all()
-            if outcome is None:
+            skipped = job_locks.acquire_all()
+            if skipped is None:
                 outcome, unknown = self.run_actions(logger, job, token)
+            else:
+                outcome = skipped
         except Exception as e:
             # Outside a lock attempt and outside an action, so a bug.
             logger.exception("exception in job", exception=e)
