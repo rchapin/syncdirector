@@ -494,9 +494,22 @@ class ITSyncDirector(RemoteLockITBase):
         token = instance.wait_for_log("job start")["token"]
         instance.wait_for_log("action start")
         # Holds the mutex so that every release attempt is BUSY.
-        holder = subprocess.Popen(["flock", mutex, "sleep", "600"], start_new_session=True)
+        holder = subprocess.Popen(
+            ["flock", mutex, "sleep", "600"],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         self.addCleanup(holder.wait)
-        self.addCleanup(holder.kill)
+
+        def kill_holder():
+            # Killing flock alone would leave its sleep running, holding the mutex.
+            try:
+                os.killpg(holder.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        self.addCleanup(kill_holder)
         while subprocess.run(["flock", "-n", mutex, "true"]).returncode == 0:
             time.sleep(0.05)
 

@@ -273,7 +273,7 @@ function run_tests {
   echo "Running the unit tests"
   coverage run -m unittest discover -s syncdirector/tests # add -k $test_name
 
-  if [ "$OMIT_INTEGRATION_TESTS" -ne 1 ]
+  if [ "$UNIT_TESTS_ONLY" -ne 1 ]
   then
     echo "======================================================================="
     echo "Running the integration tests"
@@ -297,8 +297,8 @@ Options:
   -e OVERRIDE_ENV_VARS_PATH
      Path to the file that contains the any overriding env vars.
 
-  -i OMIT_INTEGRATION_TESTS
-     Ommit running the integration tests and just run the unit tests.
+  -u UNIT_TESTS_ONLY
+     Run only the unit tests, not the integration tests.
 
   -l LEAVE
      Do not clean any existing environment previously setup.  By default the
@@ -342,9 +342,9 @@ SETUP_ONLY=0
 DEV_SETUP=0
 EXPORT_ENV_VARS_ONLY=0
 OVERRIDE_ENV_VARS_PATH=0
-OMIT_INTEGRATION_TESTS=0
+UNIT_TESTS_ONLY=0
 
-PARSED_OPTIONS=`getopt -o hltie: -l export-env-vars-only,dev-setup,setup-only,teardown-only -- "$@"`
+PARSED_OPTIONS=`getopt -o hltue: -l export-env-vars-only,dev-setup,setup-only,teardown-only -- "$@"`
 
 # Check to see if the getopts command failed
 if [ $? -ne 0 ];
@@ -368,8 +368,8 @@ while true; do
          shift 2
          ;;
 
-      -i)
-         OMIT_INTEGRATION_TESTS=1
+      -u)
+         UNIT_TESTS_ONLY=1
          shift
          ;;
 

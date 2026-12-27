@@ -83,9 +83,15 @@ class LifecycleTest(SyncDirectorTestBase):
         """Holds the lock's mutex until the returned process is killed."""
         mutex = f"{self.path(name)}.mutex"
         # -o, so that the lock is held by flock alone and is released when it is killed.
-        holder = subprocess.Popen(["flock", "-o", mutex, "sleep", "600"], start_new_session=True)
+        holder = subprocess.Popen(
+            ["flock", "-o", mutex, "sleep", "600"],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         self.addCleanup(holder.wait)
-        self.addCleanup(holder.kill)
+        # Killing flock alone would leave its sleep running.
+        self.track_group(holder.pid)
         while subprocess.run(["flock", "-n", mutex, "true"]).returncode == 0:
             time.sleep(0.02)
         return holder

@@ -372,7 +372,7 @@ From the root of the repo run:
 ./run-tests.sh
 ```
 
-`-i` runs only the unit tests, `--setup-only` sets up the test environment without running the tests, and `-h` lists the other options.
+`-u` runs only the unit tests, `--setup-only` sets up the test environment without running the tests, and `-h` lists the other options.
 
 ### Setting Up to Run and Debug Integration Tests in VSCode
 
