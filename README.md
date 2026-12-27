@@ -1,19 +1,19 @@
 # SyncDirector
 
-Run scheduled jobs of arbitrary local commands on multiple hosts, coordinated with locks so that only one instance mutates shared data at a time.
+Run scheduled jobs that execute arbitrary local commands that coordinate with locks on either local and/or remote hosts so that only one command mutates shared data at a time.
 
 ## Overview
 
 `syncdirector` runs jobs on a `cron` schedule. A job is a list of locks and a list of actions: it acquires every lock, runs its actions one at a time, and then releases its locks. A lock is a file on the local host or on a remote host reached over SSH, and every instance that names the same lock waits for the others, so jobs on different hosts that touch the same data do not run at the same time (see [Guarantees and limits](#guarantees-and-limits)).
 
-For example: every night `syncdirector` on `laptop01` backs up its data to `backup01`, in the same physical location. Every week an instance on `backup01` syncs all of its data to `backup-remote`, at another site. Both jobs list the same lock on `backup01`. If the weekly job holds it when the nightly job starts, the nightly job waits, retrying, until the lock is released or its timeout is reached; it then takes the lock in the same step, so no third instance can slip in between.
+For example: every night `syncdirector` on `laptop01` backs up its data to `backup01`. Both `laptop01` and `backup01` are in the same physical location. Every week an instance on `backup01` syncs all of its data to `backup-remote`, at another site. Both jobs list the same lock on `backup01`. If the weekly job holds it when the nightly job starts, the nightly job waits, retrying, until the lock is released or its timeout is reached. The nightly job then takes the lock and executes its commands.
 
-- An action is a `local_command`: a single string run by `bash -c` on the instance host. `rsync`, database dumps, and any other command are all just commands. A command that works on another host does so itself (e.g. `ssh`, `rsync`).
+- An action is a `local_command`: a single string run by `bash -c` on the instance host. `rsync`, database dumps, and any other command are all just commands.
 - SSH is used only for remote locks, through [Fabric](https://www.fabfile.org/) and [Paramiko](https://www.paramiko.org/). Lock hosts are reached only with the connection details in the config; see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host).
 - On a lock host, every lock operation runs under an exclusive `flock`, so checking a lock and taking it happen in one step.
-- `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person; see [Clearing an abandoned lock](#clearing-an-abandoned-lock).
+- `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock; see [Clearing an abandoned lock](#clearing-an-abandoned-lock).
 
-`syncdirector` runs as a `systemd` service via a template unit file, so that several instances can run on one host; see [systemd](#systemd).
+When using the `syncdirector_deploy` companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host; see [systemd](#systemd).
 
 See the annotated [example config file](syncdirector/resources/syncdirector.yaml) for how to configure an instance. Its comments state the config's rules.
 
@@ -42,106 +42,7 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 
 ## Configuration
 
-The config file is YAML. The annotated config below is a complete, representative example; its comments state each key's default and rules. The same file is in the repo as [syncdirector/resources/syncdirector.yaml](syncdirector/resources/syncdirector.yaml).
-
-```yaml
-# Required; matches [A-Za-z0-9_.-]+. Used in the pid file name, as a metrics label, and in each # lock file. On one host the pid file prevents two instances with the same id; keeping it unique # across hosts is the operator's responsibility.
-instance_id: nightly-a
-
-# Required. This host's FQDN, in lowercase, with no `user@` or `:port`, written the same as every # other instance's config writes this host's address: it is the lock host of each local lock (see # "Multiple locks per job"), and the hostname in each lock file.  local_host: inst01.example.com
-
-# Required. APScheduler's crontab syntax, which differs from standard cron: day-of-week 0-6 is
-# Monday to Sunday (names such as `sun` avoid confusion), and if both day-of-month and day-of-week
-# are given, both must match. Each tick runs every job once, serially, in config order. Jobs that
-# need different schedules go in separate instances.
-cron_schedule: "0 2 * * *"
-
-# Optional; default /etc/syncdirector. Holds syncdirector-<instance_id>.pid.
-pid_file_dir: /etc/syncdirector
-
-# Optional; default 10. Seconds between TERM and KILL when killing an action's process group. At most
-# half of shutdown_timeout (see "Shutdown").
-kill_grace: 10
-
-# Optional; defaults as shown. Each instance on a host needs its own port: an instance whose port
-# is already in use exits non-zero at start-up. linger is the seconds the metrics server keeps
-# serving after a run ends at shutdown or in run-once mode, so that a scrape can collect the final
-# counts; set it to at least the scrape interval (see "Shutdown").
-metrics:
-  addr: 0.0.0.0
-  port: 9090
-  linger: 30
-
-# Connection details for each remote lock host, referenced by name from a lock's host. Used only
-# for locks: ~/.ssh/config, the SSH agent, and the default ~/.ssh/id_* keys are not used, so
-# everything about a host comes from here, and commands that run ssh themselves do not use these
-# entries. Host keys are checked against the service user's ~/.ssh/known_hosts, and unknown host
-# keys are rejected: see the README's "Preparing SSH access to a lock host". A lock host must be
-# reachable directly; jump hosts are not supported. An entry that no lock refers to is
-# allowed and logged as a warning at start-up.
-hosts:
-  backup01:
-    # Required.
-    user: root
-    # Required. The host's FQDN, in lowercase, with no `user@` or `:port`, written the same in
-    # every instance's config and as that host's own local_host: it is part of the lock key (see
-    # "Multiple locks per job").
-    address: backup01.example.com
-    # Optional; default 22.
-    port: 22000
-    # Required. Must be a readable, unencrypted private key; loaded once at start-up if a lock
-    # refers to this entry.
-    private_ssh_key: /path/to/key
-
-jobs:
-    # Required; matches [A-Za-z0-9_.-]+ and is unique within the config. A metrics label, a log
-    # field, and written to each lock file.
-  - id: nightly
-    # Required, at least one. The locks the job acquires before its first action and releases
-    # after its last. The order listed here has no effect: locks are acquired in order of lock
-    # host and path (see "Multiple locks per job"). Every key of a lock is required; the four
-    # timing keys are whole numbers of seconds, at least 1.
-    locks:
-        # local (on the instance host) or remote (on a host in hosts).
-      - type: remote
-        # Only for remote; not allowed for local. Names an entry in hosts.
-        host: backup01
-        # Absolute and normalized (no trailing /, //, ., or ..), not /, and no '. The basename must
-        # not end in .mutex or .tmp, and the parent directory must already exist. Not nested
-        # under another lock path on the same lock host in this config, and no two locks in the job have the same lock
-        # host and path. Every instance must refer to a given lock by the same lock host and path
-        # (see "Multiple locks per job").
-        path: /var/lib/syncdirector/locks/backup01
-        # Seconds between acquire attempts (jittered; see "Acquire").
-        acquire_wait_time: 60
-        # Seconds to wait for this lock before skipping the job. Per lock, so a job with N locks can
-        # wait N x acquire_timeout.
-        acquire_timeout: 3600
-        # Seconds between release attempts (jittered; see "Release").
-        release_wait_time: 10
-        # Seconds to keep trying to release this lock before leaving it for a person. Counted from
-        # the first release attempt, however long the actions ran.
-        release_timeout: 300
-      - type: local
-        path: /var/lib/syncdirector/locks/nightly-a-db
-        acquire_wait_time: 30
-        acquire_timeout: 600
-        release_wait_time: 5
-        release_timeout: 60
-    # Required, at least one. Run one at a time on the instance host; the first failure aborts the
-    # rest.
-    actions:
-        # Required; matches [A-Za-z0-9_.-]+ and is unique within the job.
-      - id: dump-db
-        # Required. Run with bash -c in its own process group; succeeds if and only if it exits 0
-        # (see "Local commands" and "Writing local commands"). A command that works on another
-        # host does so itself, using the service user's own SSH setup.
-        local_command: pg_dump -f /var/tmp/db.sql mydb && gzip -f /var/tmp/db.sql
-      - id: sync-dump
-        local_command: rsync -av /var/tmp/db.sql.gz root@backup01.example.com:/backups/
-      - id: notify
-        local_command: /usr/local/bin/notify-done
-```
+The config file is YAML. The annotated [example config file](syncdirector/resources/syncdirector.yaml) is a complete, representative example; its comments state each key's default and rules.
 
 The config is validated at start-up, and an invalid config exits non-zero naming each error, e.g. `jobs.0.locks.1.remote.host: Field required`. A mistyped key is an error, not ignored. The rules that cannot be checked from the config alone are detected when used (a lock path whose parent directory does not exist, at the first acquire; a metrics port in use, at start-up) or are the operator's (the same `address` and `path` in every instance; see [Multiple locks per job](#multiple-locks-per-job)).
 
