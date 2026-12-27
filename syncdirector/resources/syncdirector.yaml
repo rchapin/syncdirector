@@ -1,0 +1,130 @@
+# This software is released under the Revised BSD License.
+# See LICENSE for details
+#
+# Copyright (c) 2019-2026, Ryan Chapin, https://www.ryanchapin.com
+# All rights reserved.
+
+# Required; matches [A-Za-z0-9_.-]+. Used in the pid file name, as a metrics
+# label, and in each lock file. On one host the pid file prevents two instances
+# with the same id; keeping it unique across hosts is the operator's
+# responsibility.
+instance_id: nightly-a
+
+# Required. This host's FQDN, in lowercase, with no `user@` or `:port`, written
+# the same as every other instance's config writes this host's address: it is
+# the lock host of each local lock (see "Multiple locks per job" in the main
+# README.md), and the hostname in each lock file.
+local_host: inst01.example.com
+
+# Required. APScheduler's crontab syntax, which differs from standard cron:
+# day-of-week 0-6 is Monday to Sunday (names such as `sun` avoid confusion), and
+# if both day-of-month and day-of-week are given, both must match. Each tick
+# runs every job once, serially, in config order. Jobs that need different
+# schedules go in separate instances.
+cron_schedule: "0 2 * * *"
+
+# Optional; default /etc/syncdirector. Holds syncdirector-<instance_id>.pid.
+pid_file_dir: /etc/syncdirector
+
+# Optional; default 60. Seconds from the first SIGTERM or SIGINT until the
+# instance gives up on the running tick, leaves its unreleased locks, and exits
+# 1 (see "Shutdown" in the main README.md). A service manager must wait longer
+# than this plus metrics.linger before killing the instance (see "Running under
+# a service manager" in the main README.md).
+shutdown_timeout: 60
+
+# Optional; default 10. Seconds between TERM and KILL when killing an action's
+# process group. At most half of shutdown_timeout (see "Shutdown" in the main
+# README.md).
+kill_grace: 10
+
+# Optional; defaults as shown. Each instance on a host needs its own port: an
+# instance whose port is already in use exits non-zero at start-up. linger is
+# the seconds the metrics server keeps serving after a run ends at shutdown or
+# in run-once mode; every stop waits it, so 0 stops at once. For a scrape to
+# collect the final counts, set it to at least the scrape interval (see
+# "Shutdown" in the main README.md).
+metrics:
+  addr: 0.0.0.0
+  port: 9090
+  linger: 0
+
+# Connection details for each remote lock host, referenced by name from a lock
+# configuration block's host key. Used only for locks: ~/.ssh/config, the SSH
+# agent, and the default ~/.ssh/id_* keys are not used, so everything about a
+# host comes from here, and commands that run ssh themselves do not use these
+# entries. Host keys are checked against the service user's ~/.ssh/known_hosts,
+# and unknown host keys are rejected: see "Preparing SSH access to a lock host"
+# in the main README.md. A lock host must be reachable directly; jump hosts are
+# not supported. An entry that no lock refers to is allowed and logged as a
+# warning at start-up.
+hosts:
+  backup01:
+    # Required.
+    user: root
+    # Required. The host's FQDN, in lowercase, with no `user@` or `:port`,
+    # written the same in every instance's config and as that host's own
+    # local_host: it is part of the lock key (see "Multiple locks per job" in
+    # the main README.md).
+    address: backup01.example.com
+    # Optional; default 22.
+    port: 22000
+    # Required. Must be a readable, unencrypted private key; loaded once at
+    # start-up if a lock refers to this entry.
+    private_ssh_key: /path/to/key
+
+jobs:
+    # Required; matches [A-Za-z0-9_.-]+ and is unique within the config. A
+    # metrics label, a log field, and written to each lock file.
+  - id: nightly
+    # Required, at least one. The locks the job acquires before its first action
+    # and releases after its last. The order listed here has no effect: locks
+    # are acquired in order of lock host and path (see "Multiple locks per job"
+    # in the main README.md). Every key of a lock is required; the four timing
+    # keys are whole numbers of seconds, at least 1.
+    locks:
+        # local (on the instance host) or remote (on a host in hosts).
+      - type: remote
+        # Only for remote; not allowed for local. Names an entry in hosts.
+        host: backup01
+        # Absolute and normalized (no trailing /, //, ., or ..), not /, and no
+        # '. The basename must not end in .mutex or .tmp, and the parent
+        # directory must already exist. Not nested under another lock path on
+        # the same lock host in this config, and no two locks in the job have
+        # the same lock host and path. Every instance must refer to a given lock
+        # by the same lock host and path (see "Multiple locks per job" in the
+        # main README.md).
+        path: /var/lib/syncdirector/locks/backup01
+        # Seconds between acquire attempts (jittered; see "Acquire" in the main
+        # README.md).
+        acquire_wait_time: 60
+        # Seconds to wait for this lock before skipping the job. Per lock, so a
+        # job with N locks can wait N x acquire_timeout.
+        acquire_timeout: 3600
+        # Seconds between release attempts (jittered; see "Release" in the main
+        # README.md).
+        release_wait_time: 10
+        # Seconds to keep trying to release this lock before leaving it for a
+        # person. Counted from the first release attempt, however long the
+        # actions ran.
+        release_timeout: 300
+      - type: local
+        path: /var/lib/syncdirector/locks/nightly-a-db
+        acquire_wait_time: 30
+        acquire_timeout: 600
+        release_wait_time: 5
+        release_timeout: 60
+    # Required, at least one. Run one at a time on the instance host; the first
+    # failure aborts the rest.
+    actions:
+        # Required; matches [A-Za-z0-9_.-]+ and is unique within the job.
+      - id: dump-db
+        # Required. Run with bash -c in its own process group; succeeds if and
+        # only if it exits 0 (see "Local commands" and "Writing local commands"
+        # in the main README.md). A command that works on another host does so
+        # itself, using the service user's own SSH setup.
+        command: pg_dump -f /var/tmp/db.sql mydb && gzip -f /var/tmp/db.sql
+      - id: sync-dump
+        command: rsync -av /var/tmp/db.sql.gz root@backup01.example.com:/backups/
+      - id: notify
+        command: /usr/local/bin/notify-done

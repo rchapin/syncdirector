@@ -1,0 +1,7 @@
+include README.md
+include LICENSE
+include requirements.txt
+recursive-exclude syncdirector/integration_tests *
+recursive-exclude syncdirector/tests *
+recursive-exclude syncdirector/resources *
+recursive-exclude deployment *

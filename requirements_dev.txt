@@ -1,0 +1,7 @@
+setuptools==75.8.0
+build
+pip-tools
+pkginfo
+twine
+pytest
+safety
