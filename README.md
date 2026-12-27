@@ -45,15 +45,10 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 The config file is YAML. The annotated config below is a complete, representative example; its comments state each key's default and rules. The same file is in the repo as [syncdirector/resources/syncdirector.yaml](syncdirector/resources/syncdirector.yaml).
 
 ```yaml
-# Required; matches [A-Za-z0-9_.-]+. Used in the pid file name, as a metrics label, and in each
-# lock file. On one host the pid file prevents two instances with the same id; keeping it unique
-# across hosts is the operator's responsibility.
+# Required; matches [A-Za-z0-9_.-]+. Used in the pid file name, as a metrics label, and in each # lock file. On one host the pid file prevents two instances with the same id; keeping it unique # across hosts is the operator's responsibility.
 instance_id: nightly-a
 
-# Required. This host's FQDN, in lowercase, with no `user@` or `:port`, written the same as every
-# other instance's config writes this host's address: it is the lock host of each local lock (see
-# "Multiple locks per job"), and the hostname in each lock file.
-local_host: inst01.example.com
+# Required. This host's FQDN, in lowercase, with no `user@` or `:port`, written the same as every # other instance's config writes this host's address: it is the lock host of each local lock (see # "Multiple locks per job"), and the hostname in each lock file.  local_host: inst01.example.com
 
 # Required. APScheduler's crontab syntax, which differs from standard cron: day-of-week 0-6 is
 # Monday to Sunday (names such as `sun` avoid confusion), and if both day-of-month and day-of-week
