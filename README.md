@@ -9,11 +9,11 @@ Run scheduled jobs that execute arbitrary local commands that coordinate with lo
 For example: every night `syncdirector` on `laptop01` backs up its data to `backup01`. Both `laptop01` and `backup01` are in the same physical location. Every week an instance on `backup01` syncs all of its data to `backup-remote`, at another site. Both jobs list the same lock on `backup01`. If the weekly job holds it when the nightly job starts, the nightly job waits, retrying, until the lock is released or its timeout is reached. The nightly job then takes the lock and executes its commands.
 
 - An action is a `command`: a single string run by `bash -c` on the instance host. `rsync`, database dumps, and any other command are all just commands.
-- SSH is used only for remote locks, through [Fabric](https://www.fabfile.org/) and [Paramiko](https://www.paramiko.org/). Lock hosts are reached only with the connection details in the config; see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host).
+- SSH is used only for remote locks, through [Fabric](https://www.fabfile.org/) and [Paramiko](https://www.paramiko.org/). Lock hosts are reached only with the connection details in the config. See [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host).
 - On a lock host, every lock operation runs under an exclusive `flock`, so checking a lock and taking it happen in one step.
-- `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock; see [Clearing an abandoned lock](#clearing-an-abandoned-lock).
+- `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock. See [Clearing an abandoned lock](#clearing-an-abandoned-lock).
 
-When using the [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host; see [Running under a service manager](#running-under-a-service-manager).
+When using the [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host. See [Running under a service manager](#running-under-a-service-manager).
 
 See the annotated [example config file](syncdirector/resources/syncdirector.yaml) for how to configure an instance. Its comments state the config's rules.
 
@@ -25,7 +25,7 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 |---|---|
 | instance | One running `syncdirector` process, named by `instance_id`. |
 | instance host | The host an instance runs on. |
-| tick | One scheduled execution, from the cron schedule, a `SIGHUP`, or run-once, in which an instance runs every job once, serially, in config order. A failed or skipped job does not stop the next. |
+| tick | One pass through every job in the config, one at a time, in config order. A tick starts on the cron schedule, on `SIGHUP`, or once in run-once mode. A job that fails or is skipped does not stop the next. |
 | job | A configured list of locks and actions, named by its `id`. |
 | run | One execution of one job, from `job start` to `job end` in the log. |
 | token | A random id made once per run and written into each lock file the run holds. It is what makes a lock ours. |
@@ -33,8 +33,8 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 | lock | A `path` on a lock host: the local host (`type: local`) or a host in `hosts` (`type: remote`). |
 | lock host | The host where a lock's files live. |
 | lock key | (lock host, `path`): what a lock is known by across instances, and the order locks are acquired in. See [Multiple locks per job](#multiple-locks-per-job). |
-| lock file | The file at `path`. Present while the lock is held; absent otherwise. |
-| mutex file | The file at `path.mutex`. The `flock` target; created by the first lock operation and never removed. |
+| lock file | The file at `path`. Present while the lock is held, and absent otherwise. |
+| mutex file | The file at `path.mutex`. The `flock` target. It is created by the first lock operation and never removed. |
 | holder | The run whose token is in the lock file. |
 | waiter | A run trying to acquire a lock that another run holds. |
 | abandoned lock | A lock file whose run has ended without releasing it. Only a person clears it. |
@@ -42,24 +42,24 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 
 ## Configuration
 
-The config file is YAML. The annotated [example config file](syncdirector/resources/syncdirector.yaml) is a complete, representative example; its comments state each key's default and rules.
+The config file is YAML. The annotated [config file](syncdirector/resources/syncdirector.yaml) is a complete, representative example. Its comments state each key's default and rules.
 
-The config is validated at start-up, and an invalid config exits non-zero naming each error, e.g. `jobs.0.locks.1.remote.host: Field required`. A mistyped key is an error, not ignored. The rules that cannot be checked from the config alone are detected when used (a lock path whose parent directory does not exist, at the first acquire; a metrics port in use, at start-up) or are the operator's (the same `address` and `path` in every instance; see [Multiple locks per job](#multiple-locks-per-job)).
+The config is validated at start-up, and an invalid config exits non-zero naming each error, e.g. `jobs.0.locks.1.remote.host: Field required`. A mistyped key is an error, not ignored. Some rules cannot be checked from the config alone. A lock path whose parent directory does not exist is detected at the first acquire, and a metrics port in use at start-up. Using the same `address` and `path` in every instance is up to the operator (see [Multiple locks per job](#multiple-locks-per-job)).
 
 Everything that changes how a single process runs is set with environment variables:
 
 | Variable | Values | Default |
 |---|---|---|
 | `SYNCDIRECTOR_CONFIG` | Path to the config file | Required |
-| `SYNCDIRECTOR_RUNONCE` | `1` runs one tick and exits; `0` runs on the cron schedule | `0` |
-| `SYNCDIRECTOR_DRYRUN` | `1` runs a dry-run (see [Dry-run](#dry-run)); `0` does not | `0` |
+| `SYNCDIRECTOR_RUNONCE` | `1` runs one tick and exits. `0` runs on the cron schedule | `0` |
+| `SYNCDIRECTOR_DRYRUN` | `1` runs a dry-run (see [Dry-run](#dry-run)). `0` does not | `0` |
 | `SYNCDIRECTOR_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, or `ERROR`, in any case | `INFO` |
 
 Any other value, or any other variable starting with `SYNCDIRECTOR_`, exits non-zero naming it, so that a value such as `true` or a misspelled name cannot silently turn a dry-run into a real run.
 
 ## Locks
 
-A job lists the locks it must hold before running its actions. Waiting for a lock and taking it are one step: there is no separate check.
+A job lists the locks it must hold before running its actions. Waiting for a lock and taking it are one step.
 
 ### Acquire
 
@@ -84,21 +84,21 @@ acquired_at=2026-12-20T14:03:07-05:00
 mode=run
 ```
 
-`token` decides ownership; the rest is for logs and for a person. `hostname` is the holder's `local_host`; `pid` is its `syncdirector` process; `acquired_at` is the instance host's local time; `mode` is `run` or `dry-run`.
+`token` decides ownership. The rest is for logs and for a person: `hostname` is the holder's `local_host`, `pid` is its `syncdirector` process, `acquired_at` is the instance host's local time, and `mode` is `run` or `dry-run`.
 
 The scripts never replace or remove a file they cannot identify as a syncdirector lock, so a mistyped `path` that names some other file fails the job and leaves the file untouched.
 
 ### Release
 
-After the last action, or when the job stops early, the job releases each lock it acquired: the script removes the lock file only if it still holds this run's token. A busy mutex, a lock file that cannot be read or removed, a refused login, and transient errors are retried every `release_wait_time` seconds until `release_timeout`. An error that needs a person, such as a mutex file that cannot be written, a lock path that is not a regular file, or a changed host key, gives up at once. A release that gives up leaves the lock, still holding the token, for a person.
+After the last action, or when the job stops early, the job releases each lock it acquired: the script removes the lock file only if it still holds this run's token. A busy mutex, a lock file that cannot be read or removed, a refused login, and transient errors are retried every `release_wait_time` seconds until `release_timeout`. An error that needs a person, such as a mutex file that cannot be written, a lock path that is not a regular file, or a changed host key, gives up at once. A release that gives up leaves the lock, still holding the token, for a person to sort out.
 
-The job releases its locks only once it knows that every action it started has stopped. If an action's outcome is unknown, its locks are left for a person, since releasing them would let another instance run alongside it.
+The job releases its locks only once it knows that every action it started has stopped. If an action's outcome is unknown, its locks are left for a person to evaluate, since releasing them would let another instance run alongside it.
 
 ### Multiple locks per job
 
 > **The order in which a job lists its locks has no effect.** Locks are acquired in order of their lock key, (lock host, `path`), so that jobs on different instances that list the same locks in a different order cannot deadlock.
 >
-> **Every instance must refer to a given lock by the same lock host and `path`.** Write each host the same way everywhere, as its FQDN in lowercase: as `local_host` in the config of each instance that runs on it, and as `address` in each `hosts` entry for it. A host written as its short name in one config and as its FQDN or an IP address in another gives the same lock two keys, and the two instances no longer exclude each other. syncdirector does not check this.
+> **Every instance must refer to a given lock by the same lock host and `path`.** Write each host the same way everywhere, as its FQDN in lowercase: as `local_host` in the config of each instance that runs on it, and as `address` in each `hosts` entry for it. A host written as its short name in one config and as its FQDN or an IP address in another gives the same lock two keys, and the two instances no longer exclude each other. **syncdirector does not check this**.
 >
 > **While a job waits for a lock, it holds the locks before it in lock key order.** Those locks stay unavailable to every other job, on any instance, for up to the job's `acquire_timeout` on the lock it is waiting for. Size the `acquire_timeout` of jobs that share a lock with a multi-lock job to allow for this.
 
@@ -106,7 +106,7 @@ If any lock times out, the locks already held are released and the job is skippe
 
 ### Guarantees and limits
 
-Mutual exclusion between `syncdirector` instances holds unless a person removes a lock file while its holder is running, or a lock path breaks the rules in [Don't do this](#dont-do-this). A lock tells other instances to wait; it does not stop anything else from touching the shared data. What a command does beyond its own process group is the operator's (see [Writing local commands](#writing-local-commands)).
+Mutual exclusion between `syncdirector` instances holds unless a person removes a lock file while its holder is running, or a lock path breaks the rules in [Don't do this](#dont-do-this). A lock tells other instances to wait. It does not stop anything else from touching the shared data. What a command does beyond its own process group is the operator's responsibility (see [Writing local commands](#writing-local-commands)).
 
 Every abandoned lock needs a person. The causes include an instance killed with `SIGKILL` or by the OOM killer, a reboot or power loss of the instance host, a second `SIGTERM`, `shutdown_timeout`, a release that gave up, an unknown outcome, and an acquire whose result was lost or that reported `ERROR WRITE`. Until a person clears it, every waiter waits its full `acquire_timeout` and is skipped.
 
@@ -136,24 +136,13 @@ Do this on each instance host, for each lock host in its config, before the firs
 
 `syncdirector` connects only with what the `hosts` entry names: `~/.ssh/config`, the SSH agent, and the default `~/.ssh/id_*` keys are not used. It never adds a host key and never prompts, so the user `syncdirector` runs as must already be able to log in to the lock host as the entry's `user`, with the entry's `private_ssh_key`, with no password, passphrase, or prompt, and the lock host's key must already be in that user's `~/.ssh/known_hosts`. Setting up the key and the lock host's `authorized_keys` is outside `syncdirector`. The key file is read only at start-up, so a replaced key is used from the next start.
 
-Use the `address` and `port` exactly as the `hosts` entry has them: known_hosts entries are matched by that name, so a key accepted under another name or IP for the same host does not count. Paramiko matches a known_hosts name exactly or by its hash; wildcard (`*.example.com`) and negated patterns do not match.
+Use the `address` and `port` exactly as the `hosts` entry has them: known_hosts entries are matched by that name, so a key accepted under another name or IP for the same host does not count. Paramiko matches a known_hosts name exactly or by its hash. Wildcard (`*.example.com`) and negated patterns do not match.
 
-1. As the service user, connect once and accept the lock host's key. Before answering yes, compare the fingerprint shown with the lock host's own (`ssh-keygen -lf` on its host public key):
-
-    ```sh
-    export SERVICE_USER=<service-user> && export LOCK_USER=<hosts-entry-user> && export LOCK_ADDRESS=<hosts-entry-address> && export LOCK_PORT=<hosts-entry-port> && export LOCK_KEY=<hosts-entry-private_ssh_key>
-    sudo -H -u "$SERVICE_USER" ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o GlobalKnownHostsFile=/dev/null -i "$LOCK_KEY" -p "$LOCK_PORT" "$LOCK_USER@$LOCK_ADDRESS" true
-    ```
-
-1. Check that the login works as `syncdirector` makes it: no `~/.ssh/config`, no agent, no other keys, no prompt. It prints `ok`, or fails with the reason:
-
-    ```sh
-    sudo -H -u "$SERVICE_USER" ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -i "$LOCK_KEY" -p "$LOCK_PORT" "$LOCK_USER@$LOCK_ADDRESS" echo ok
-    ```
+Before accepting a lock host's key, compare its fingerprint with the lock host's own (`ssh-keygen -lf` on its host public key). Then check, as the service user, that the login works the way `syncdirector` makes it: no `~/.ssh/config`, no agent, no other keys, and no prompt.
 
 ## Local commands
 
-Each action's `command` is run by `bash -c` on the instance host, in its own process group, with stdin closed. Shell features (quoting, pipes, globs, `&&`, variables, and bash syntax such as `[[ ]]`, `pipefail`, and `&>`) work as written. Each line the command writes to stdout or stderr is logged as it arrives; a line also ends at `\r`, so that progress output such as `rsync --info=progress2` is logged as it goes.
+Each action's `command` is run by `bash -c` on the instance host, in its own process group, with stdin closed. Shell features (quoting, pipes, globs, `&&`, variables, and bash syntax such as `[[ ]]`, `pipefail`, and `&>`) work as written. Each line the command writes to stdout or stderr is logged as it arrives. A line also ends at `\r`, so that progress output such as `rsync --info=progress2` is logged as it goes.
 
 An action succeeds if and only if its exit code is 0 and its process group is empty once it exits. The log's `action start` line records the action's pgid.
 
@@ -163,15 +152,15 @@ Actions have no timeout. The `syncdirector_action_running_since_seconds` gauge h
 
 `syncdirector` runs each command in its own process group, and on shutdown, or when the command exits and leaves processes in that group, kills that process group. It does nothing more, and this follows from that:
 
-- **Locks do not fence.** A lock tells other `syncdirector` instances to wait; it does not stop anything else from touching the shared data, and a person can clear a lock while its holder runs. Prefer idempotent, restartable commands (e.g. `rsync`).
+- **Locks do not fence.** A lock tells other `syncdirector` instances to wait. It does not stop anything else from touching the shared data, and a person can clear a lock while its holder runs. Prefer idempotent, restartable commands (e.g. `rsync`).
 - **Only the process group is killed.** Processes that leave it (`setsid`, daemons, `nohup`, `foo &` that detaches) keep running after a shutdown. Do not start processes that outlive the command. One that keeps the command's stdout or stderr open also keeps two of syncdirector's threads and pipes open for the life of the instance.
 - **A command must wait for its children.** A background process still running when the command exits is killed, and the action fails.
-- **Work on other hosts is the command's own.** Killing a local `ssh` closes its session, but the remote command is not signalled unless it has a terminal. Use `ssh -tt` so that the remote command gets `SIGHUP` when the session closes, or make the remote work safe to overlap.
-- **SSH in commands is not syncdirector's.** A command's `ssh` and `rsync` use the service user's `~/.ssh/config` and keys, not `hosts`.
+- **Killing an action does not stop what it started on another host.** For example, an action whose command is `ssh backup01 'tar czf /backups/home.tgz /home'` runs `ssh` on the instance host, and `ssh` runs `tar` on `backup01`. If `syncdirector` kills the action during a shutdown, it kills the `ssh` process on the instance host, and the connection closes. `tar` on `backup01` has no terminal, so nothing tells it to stop, and it keeps writing `/backups/home.tgz`. `syncdirector` then releases the job's locks, and the next run can start a second `tar` on the same file while the first is still running. To prevent this, either use `ssh -tt backup01 '...'`, which gives the remote command a terminal so that it gets `SIGHUP` and exits when the connection closes, or make the remote work safe to run twice at once.
+- **A command's own `ssh` does not use the config's `hosts`.** The `hosts` entries are used only to reach lock hosts. When a command runs `ssh` or `rsync` itself, as in the example above, it uses the service user's own SSH setup: its `~/.ssh/config`, keys, and `~/.ssh/known_hosts`. Set that up for every host a command connects to, even one that is also a lock host.
 
 ## Running
 
-On start-up `syncdirector` takes its pid file, `pid_file_dir/syncdirector-<instance_id>.pid`; starts the metrics server; and starts the scheduler. It exits non-zero if another instance with the same `instance_id` is running on the host, or if its metrics port is already in use. A pid file left by an instance that crashed does not stop the next start. Logs are JSON lines on stdout.
+On start-up `syncdirector` takes its pid file (`pid_file_dir/syncdirector-<instance_id>.pid`), starts the metrics server, and starts the scheduler. It exits non-zero if another instance with the same `instance_id` is running on the host, or if its metrics port is already in use. A pid file left by an instance that crashed does not stop the next start. Logs are JSON lines on stdout.
 
 ### Run-once
 
@@ -197,7 +186,7 @@ kill -HUP "$(cat "$PID_FILE_DIR/syncdirector-$INSTANCE_ID.pid")"
 
 `SIGTERM` or `SIGINT` starts a shutdown, which is best-effort under one cap:
 
-1. A lock wait is interrupted, and a running action is killed: its process group gets `TERM`, then `KILL` after `kill_grace` seconds. A job stopped this way ends with outcome `shutdown`; it is not an action failure.
+1. A lock wait is interrupted, and a running action is killed: its process group gets `TERM`, then `KILL` after `kill_grace` seconds. A job stopped this way ends with outcome `shutdown`. It is not an action failure.
 1. The job releases its locks.
 1. The metrics server keeps serving for `metrics.linger` seconds, so that a scrape can collect the final counts, and the instance exits: 0 in cron mode, and in run-once mode as in [Run-once](#run-once).
 1. If the tick has not ended `shutdown_timeout` seconds after the signal (60 by default), each lock not yet released is logged and counted in `syncdirector_locks_left_total` with reason `shutdown_timeout`, the metrics server lingers, and the instance exits 1. Those locks are abandoned.
@@ -219,22 +208,22 @@ Under `systemd` these are `KillMode=mixed` and a `TimeoutStopSec` such as `90s`.
 
 `syncdirector` serves Prometheus metrics at `http://<metrics.addr>:<metrics.port>/metrics`, by default on `0.0.0.0:9090`. Each instance on a host needs its own port.
 
-A metric records that something happened; which ones raise alarms is decided by alert rules outside `syncdirector`. Every metric has the prefix `syncdirector_` and the label `instance_id`:
+A metric records that something happened. Which ones raise alarms is decided by alert rules outside `syncdirector`. Every metric has the prefix `syncdirector_` and the label `instance_id`:
 
 | Metric | Type | Labels | Changes when |
 |---|---|---|---|
 | `jobs_total` | counter | `job_id`, `outcome` | Once per job, at `job end`. `outcome` is `succeeded`, `action_failed`, `lock_timeout`, `acquire_error`, `exception`, `shutdown`, or `lock_left`, which overrides the others |
 | `job_duration_seconds` | histogram | `job_id` | At `job end`, whatever the outcome |
 | `action_failures_total` | counter | `job_id`, `action_id`, `reason` | An action fails. `reason` is `exit_code`, `left_processes`, or `start_error` |
-| `action_running_since_seconds` | gauge | `job_id`, `action_id` | The running action's start time (Unix seconds). The series is removed when `syncdirector` is done with the action, including when its outcome is unknown and it may still be running; `locks_left_total` records that case |
+| `action_running_since_seconds` | gauge | `job_id`, `action_id` | The running action's start time (Unix seconds). The series is removed when `syncdirector` is done with the action, including when its outcome is unknown and it may still be running. `locks_left_total` records that case |
 | `lock_wait_seconds` | histogram | `job_id`, `lock_host`, `lock_path` | Once per lock, from its first acquire attempt to acquiring it or giving up |
-| `lock_attempts_total` | counter | `job_id`, `lock_host`, `lock_path`, `op`, `result` | Every acquire or release attempt. `op` is `acquire` or `release`; `result` is the status (`ACQUIRED`, `HELD`, `BUSY`, `RELEASED`, `NOTOURS`, `ABSENT`, or `ERROR_<reason>`), `HOSTKEY`, `AUTH`, or `TRANSIENT_CONNECT`, `TRANSIENT_TIMEOUT`, `TRANSIENT_OUTPUT`, or `TRANSIENT_OTHER` |
+| `lock_attempts_total` | counter | `job_id`, `lock_host`, `lock_path`, `op`, `result` | Every acquire or release attempt. `op` is `acquire` or `release`, and `result` is the status (`ACQUIRED`, `HELD`, `BUSY`, `RELEASED`, `NOTOURS`, `ABSENT`, or `ERROR_<reason>`), `HOSTKEY`, `AUTH`, or `TRANSIENT_CONNECT`, `TRANSIENT_TIMEOUT`, `TRANSIENT_OUTPUT`, or `TRANSIENT_OTHER` |
 | `lock_waits_timed_out_total` | counter | `job_id`, `lock_host`, `lock_path` | `acquire_timeout` is reached |
 | `releases_given_up_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A release gives up. `reason` is `TIMEOUT`, `PERM`, `NOTFILE`, `MUTEXNOTFILE`, or `HOSTKEY` |
 | `locks_left_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A lock is left for a person. `reason` is `unknown_outcome` or `shutdown_timeout` |
 | `ticks_skipped_total` | counter | `reason` | A tick is skipped. `reason` is `in_progress` |
 
-The outcomes that need a person mostly happen during a shutdown, and a `metrics.linger` of at least the scrape interval gives a scrape the chance to collect them; a scrape can still miss them, so these metrics are best effort and the log lines are the durable record. Start-up failures have no metric, since the instance exits before the metrics server is serving. Two rules catch an instance stopping however it stopped, including `SIGKILL` and the OOM killer:
+The outcomes that need a person mostly happen during a shutdown, and a `metrics.linger` of at least the scrape interval gives a scrape the chance to collect them. A scrape can still miss them, so these metrics are best effort and the log lines are the durable record. Start-up failures have no metric, since the instance exits before the metrics server is serving. Two rules catch an instance stopping however it stopped, including `SIGKILL` and the OOM killer:
 
 - `changes(process_start_time_seconds[1h]) > 0`, for a restart.
 - `up == 0`, for an instance that has not come back.
@@ -252,7 +241,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
     ssh -p "$LOCK_PORT" -i "$LOCK_KEY" "$LOCK_HOST" "cat '$LOCK_PATH'"
     ```
 
-    Use the `address`, `user`, `port`, and `private_ssh_key` of the lock host's `hosts` entry, so that the commands reach the same host as `syncdirector`; `user` must be that entry's user or root.
+    Use the `address`, `user`, `port`, and `private_ssh_key` of the lock host's `hosts` entry, so that the commands reach the same host as `syncdirector`. `user` must be that entry's user or root.
 
 1. Check that the run holding the lock has ended. On `hostname`, find the token in the holder instance's log, and look at the process with the lock file's `pid`. `LOG_FILE` is wherever the holder instance's stdout is written:
 
@@ -279,7 +268,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
     No output means nothing is left in that process group. Then check any host its commands reach (e.g. through `ssh`).
 
-1. Remove the lock file under the mutex, only if it still holds the token from step 1. Someone else may have cleared the lock, and another instance taken it, while you worked through steps 2 and 3. Never remove the mutex file (see [Don't do this](#dont-do-this)). The command takes the mutex the same way the lock scripts do (`flock -n` on a descriptor), so it runs on any lock host `syncdirector` runs on. It never creates the mutex, and does nothing if the mutex is missing or held at that moment; then run it again:
+1. Remove the lock file under the mutex, only if it still holds the token from step 1. Someone else may have cleared the lock, and another instance taken it, while you worked through steps 2 and 3. Never remove the mutex file (see [Don't do this](#dont-do-this)). The command takes the mutex the same way the lock scripts do (`flock -n` on a descriptor), so it runs on any lock host `syncdirector` runs on. It never creates the mutex, and does nothing if the mutex is missing or held at that moment. If so, run it again:
 
     ```sh
     ssh -p "$LOCK_PORT" -i "$LOCK_KEY" "$LOCK_HOST" "sh -c '[ -f \"\$1.mutex\" ] && command exec 9>>\"\$1.mutex\" && flock -n 9 || { echo \"mutex busy or missing: run step 4 again\"; exit 1; }; if grep -qxF \"token=\$2\" \"\$1\"; then rm \"\$1\" && echo removed; else echo \"token changed: start again from step 1\"; fi' sh '$LOCK_PATH' '$TOKEN'"
@@ -375,7 +364,7 @@ To install a newer build, repeat the first two steps. `pip install` skips a whee
 
 ### Running the Tests
 
-The tests need `docker`, `flock`, `rsync`, and `ssh-keygen` on the test host, and the user running them must be able to run `docker`. `run-tests.sh` checks for them, generates the test SSH keys, and builds the test image; the tests start and stop their own containers.
+The tests need `docker`, `flock`, `rsync`, and `ssh-keygen` on the test host, and the user running them must be able to run `docker`. `run-tests.sh` checks for them, generates the test SSH keys, and builds the test image. The tests start and stop their own containers.
 
 From the root of the repo run:
 
