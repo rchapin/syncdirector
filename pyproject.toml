@@ -22,7 +22,7 @@ syncdirector = "syncdirector.main:main"
 
 [project.urls]
 Homepage = "https://github.com/rchapin/syncdirector"
-readme = "https://github.com/rchapin/syncdirector/README.md"
+readme = "https://github.com/rchapin/syncdirector/blob/main/README.md"
 
 [tool.setuptools.dynamic]
 readme = { file = ["README.md"], content-type = "text/markdown"}

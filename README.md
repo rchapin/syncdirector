@@ -323,7 +323,7 @@ twine check dist/*
 
 #### Uploading to PyPi
 
-1. Generate an API token and add the requisite `[pypi]` entry to the `~/.pypirc` file
+1. Generate an API token and add the requisite `[pypi]` entry to the `~/.pypirc` file. If the file has a `[distutils]` section, also add `pypi` to its `index-servers`, or `twine` ignores the `[pypi]` entry and asks for the token.
     ```ini
     [pypi]
     username = __token__
@@ -488,22 +488,22 @@ The colors mean:
 
 Start-up, scheduling, signals, and shutdown (see [Running](#running)).
 
-![Process lifecycle](syncdirector/resources/diagrams/lifecycle.svg)
+![Process lifecycle](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/lifecycle.svg)
 
 ### One tick
 
 Every job, in config order, acquires its locks, runs its actions, and releases the locks it acquired (see [Locks](#locks) and [Local commands](#local-commands)).
 
-![One tick](syncdirector/resources/diagrams/run.svg)
+![One tick](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/run.svg)
 
 ### Lock scripts
 
 What `acquire` and `release` do on the lock host, under the lock's mutex (see [Acquire](#acquire) and [Release](#release)).
 
-![Lock scripts](syncdirector/resources/diagrams/lock.svg)
+![Lock scripts](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/lock.svg)
 
 ### Coordination across hosts
 
 The example from the [Overview](#overview): two instances on different hosts that list the same lock on `backup01`.
 
-![Coordination across hosts](syncdirector/resources/diagrams/coordination.svg)
+![Coordination across hosts](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/coordination.svg)
