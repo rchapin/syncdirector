@@ -168,7 +168,7 @@ Lock = Annotated[Union[LocalLock, RemoteLock], Field(discriminator="type")]
 
 class ActionConfig(_Model):
     id: Id
-    local_command: str
+    command: str
 
 
 class JobConfig(_Model):

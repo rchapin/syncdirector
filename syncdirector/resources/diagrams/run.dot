@@ -38,7 +38,7 @@ digraph run {
     subgraph cluster_actions {
       label="actions, one at a time"; style="rounded"; color="#555555"; fontsize=10;
       nextact   [label="next action, and\nno shutdown?", shape=diamond, fillcolor="#ffd633"];
-      start     [label="Popen bash -c <local_command>\nin a new process group", fillcolor="#5cc95c"];
+      start     [label="Popen bash -c <command>\nin a new process group", fillcolor="#5cc95c"];
       poll      [label="poll every 0.5 s:\nexited, or shutdown?", shape=diamond, fillcolor="#ffd633"];
       leftover  [label="process group\nempty?", shape=diamond, fillcolor="#ffd633"];
       leftkill  [label="log; action_failures_total\n(left_processes); the action fails", fillcolor="#ff6b6b"];

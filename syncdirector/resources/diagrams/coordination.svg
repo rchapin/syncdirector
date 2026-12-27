@@ -35,7 +35,7 @@
 <g id="node2" class="node">
 <title>cmd_laptop</title>
 <path fill="#ffffff" stroke="#555555" d="M322,-104C322,-104 241,-104 241,-104 235,-104 229,-98 229,-92 229,-92 229,-80 229,-80 229,-74 235,-68 241,-68 241,-68 322,-68 322,-68 328,-68 334,-74 334,-80 334,-80 334,-92 334,-92 334,-98 328,-104 322,-104"/>
-<text text-anchor="middle" x="281.5" y="-89" font-family="Helvetica,sans-Serif" font-size="10.00">local_command:</text>
+<text text-anchor="middle" x="281.5" y="-89" font-family="Helvetica,sans-Serif" font-size="10.00">command:</text>
 <text text-anchor="middle" x="281.5" y="-78" font-family="Helvetica,sans-Serif" font-size="10.00">rsync to backup01</text>
 </g>
 <!-- sd_laptop&#45;&gt;cmd_laptop -->
@@ -89,7 +89,7 @@
 <g id="node4" class="node">
 <title>cmd_backup</title>
 <path fill="#ffffff" stroke="#555555" d="M939.5,-135C939.5,-135 831.5,-135 831.5,-135 825.5,-135 819.5,-129 819.5,-123 819.5,-123 819.5,-111 819.5,-111 819.5,-105 825.5,-99 831.5,-99 831.5,-99 939.5,-99 939.5,-99 945.5,-99 951.5,-105 951.5,-111 951.5,-111 951.5,-123 951.5,-123 951.5,-129 945.5,-135 939.5,-135"/>
-<text text-anchor="middle" x="885.5" y="-120" font-family="Helvetica,sans-Serif" font-size="10.00">local_command:</text>
+<text text-anchor="middle" x="885.5" y="-120" font-family="Helvetica,sans-Serif" font-size="10.00">command:</text>
 <text text-anchor="middle" x="885.5" y="-109" font-family="Helvetica,sans-Serif" font-size="10.00">rsync to backup&#45;remote</text>
 </g>
 <!-- sd_backup&#45;&gt;cmd_backup -->

@@ -396,7 +396,7 @@ class SyncDirector:
             if self.shutdown.is_set():
                 logger.info("shutdown; not starting the next action", action_id=action.id)
                 return JobOutcome.SHUTDOWN, False
-            command = action.local_command
+            command = action.command
             if self.env.dry_run:
                 logger.info("dry-run; not running the action's command", action_id=action.id)
                 # Replaced, so that a dry-run runs only an echo, through the same path as a real

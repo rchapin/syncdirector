@@ -8,7 +8,7 @@ Run scheduled jobs that execute arbitrary local commands that coordinate with lo
 
 For example: every night `syncdirector` on `laptop01` backs up its data to `backup01`. Both `laptop01` and `backup01` are in the same physical location. Every week an instance on `backup01` syncs all of its data to `backup-remote`, at another site. Both jobs list the same lock on `backup01`. If the weekly job holds it when the nightly job starts, the nightly job waits, retrying, until the lock is released or its timeout is reached. The nightly job then takes the lock and executes its commands.
 
-- An action is a `local_command`: a single string run by `bash -c` on the instance host. `rsync`, database dumps, and any other command are all just commands.
+- An action is a `command`: a single string run by `bash -c` on the instance host. `rsync`, database dumps, and any other command are all just commands.
 - SSH is used only for remote locks, through [Fabric](https://www.fabfile.org/) and [Paramiko](https://www.paramiko.org/). Lock hosts are reached only with the connection details in the config; see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host).
 - On a lock host, every lock operation runs under an exclusive `flock`, so checking a lock and taking it happen in one step.
 - `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock; see [Clearing an abandoned lock](#clearing-an-abandoned-lock).
@@ -29,7 +29,7 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 | job | A configured list of locks and actions, named by its `id`. |
 | run | One execution of one job, from `job start` to `job end` in the log. |
 | token | A random id made once per run and written into each lock file the run holds. It is what makes a lock ours. |
-| action | One `local_command` in a job, run on the instance host. The first failure aborts the rest of the job. |
+| action | One `command` in a job, run on the instance host. The first failure aborts the rest of the job. |
 | lock | A `path` on a lock host: the local host (`type: local`) or a host in `hosts` (`type: remote`). |
 | lock host | The host where a lock's files live. |
 | lock key | (lock host, `path`): what a lock is known by across instances, and the order locks are acquired in. See [Multiple locks per job](#multiple-locks-per-job). |
@@ -153,7 +153,7 @@ Use the `address` and `port` exactly as the `hosts` entry has them: known_hosts 
 
 ## Local commands
 
-Each action's `local_command` is run by `bash -c` on the instance host, in its own process group, with stdin closed. Shell features (quoting, pipes, globs, `&&`, variables, and bash syntax such as `[[ ]]`, `pipefail`, and `&>`) work as written. Each line the command writes to stdout or stderr is logged as it arrives; a line also ends at `\r`, so that progress output such as `rsync --info=progress2` is logged as it goes.
+Each action's `command` is run by `bash -c` on the instance host, in its own process group, with stdin closed. Shell features (quoting, pipes, globs, `&&`, variables, and bash syntax such as `[[ ]]`, `pipefail`, and `&>`) work as written. Each line the command writes to stdout or stderr is logged as it arrives; a line also ends at `\r`, so that progress output such as `rsync --info=progress2` is logged as it goes.
 
 An action succeeds if and only if its exit code is 0 and its process group is empty once it exits. The log's `action start` line records the action's pgid.
 
@@ -292,7 +292,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 - **Env vars** use the prefix `SYNCDIRECTOR_`: `SYNCDIRECTOR_CONFIG`, `SYNCDIRECTOR_DRYRUN`, `SYNCDIRECTOR_RUNONCE`, and `SYNCDIRECTOR_LOG_LEVEL` (see [Configuration](#configuration)).
 - **`rsync_id`** becomes `instance_id`.
 - **`blocks_on` and `lock_files`** become `locks`: a job waits for a lock and takes it in one step. Connection details for remote locks move to `hosts`, named from each lock's `host`.
-- **`sync` and `command` actions** become `local_command`s. A `type: remote` job's `user`, `host`, `port`, and `private_ssh_key` go into the command itself, e.g. `rsync -e 'ssh -p <port> -i <key>' <source> <user>@<host>:<dest>`.
+- **`sync` and `command` actions** become `command`s. A `type: remote` job's `user`, `host`, `port`, and `private_ssh_key` go into the command itself, e.g. `rsync -e 'ssh -p <port> -i <key>' <source> <user>@<host>:<dest>`.
 - **Metric names** use the prefix `syncdirector_` (see [Metrics](#metrics)).
 - **The pid file** is `syncdirector-<instance_id>.pid`.
 

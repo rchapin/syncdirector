@@ -59,7 +59,7 @@ class SyncDirectorTestBase(unittest.TestCase):
         return dict(
             id=job_id,
             locks=[self.lock()] if locks is None else locks,
-            actions=[dict(id=f"a{i}", local_command=c) for i, c in enumerate(commands, 1)],
+            actions=[dict(id=f"a{i}", command=c) for i, c in enumerate(commands, 1)],
         )
 
     def app_config(self, jobs: List[Dict[str, Any]], **kwargs) -> Dict[str, Any]:

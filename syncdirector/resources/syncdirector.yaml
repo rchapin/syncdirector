@@ -49,14 +49,15 @@ metrics:
   port: 9090
   linger: 0
 
-# Connection details for each remote lock host, referenced by name from a lock's
-# host. Used only for locks: ~/.ssh/config, the SSH agent, and the default
-# ~/.ssh/id_* keys are not used, so everything about a host comes from here, and
-# commands that run ssh themselves do not use these entries. Host keys are
-# checked against the service user's ~/.ssh/known_hosts, and unknown host keys
-# are rejected: see "Preparing SSH access to a lock host" in the main README.md.
-# A lock host must be reachable directly; jump hosts are not supported. An entry
-# that no lock refers to is allowed and logged as a warning at start-up.
+# Connection details for each remote lock host, referenced by name from a lock
+# configuration block's host key. Used only for locks: ~/.ssh/config, the SSH
+# agent, and the default ~/.ssh/id_* keys are not used, so everything about a
+# host comes from here, and commands that run ssh themselves do not use these
+# entries. Host keys are checked against the service user's ~/.ssh/known_hosts,
+# and unknown host keys are rejected: see "Preparing SSH access to a lock host"
+# in the main README.md. A lock host must be reachable directly; jump hosts are
+# not supported. An entry that no lock refers to is allowed and logged as a
+# warning at start-up.
 hosts:
   backup01:
     # Required.
@@ -122,8 +123,8 @@ jobs:
         # only if it exits 0 (see "Local commands" and "Writing local commands"
         # in the main README.md). A command that works on another host does so
         # itself, using the service user's own SSH setup.
-        local_command: pg_dump -f /var/tmp/db.sql mydb && gzip -f /var/tmp/db.sql
+        command: pg_dump -f /var/tmp/db.sql mydb && gzip -f /var/tmp/db.sql
       - id: sync-dump
-        local_command: rsync -av /var/tmp/db.sql.gz root@backup01.example.com:/backups/
+        command: rsync -av /var/tmp/db.sql.gz root@backup01.example.com:/backups/
       - id: notify
-        local_command: /usr/local/bin/notify-done
+        command: /usr/local/bin/notify-done

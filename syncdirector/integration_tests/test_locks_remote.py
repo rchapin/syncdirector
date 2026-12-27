@@ -67,7 +67,7 @@ class RemoteJobLocksTest(RemoteLockITBase):
                     dict(
                         id=self.job_id,
                         locks=[lock],
-                        actions=[dict(id="a1", local_command="true")],
+                        actions=[dict(id="a1", command="true")],
                     )
                 ],
             )

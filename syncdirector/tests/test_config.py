@@ -49,7 +49,7 @@ def remote_lock(path: str, host: str = "backup01") -> Dict[str, Any]:
 
 
 def job(job_id: str, locks) -> Dict[str, Any]:
-    return dict(id=job_id, locks=locks, actions=[dict(id="a1", local_command="true")])
+    return dict(id=job_id, locks=locks, actions=[dict(id="a1", command="true")])
 
 
 def base_config() -> Dict[str, Any]:
@@ -356,13 +356,13 @@ INVALID_CASES = [
     ),
     InvalidCase(
         "action id duplicate",
-        append("jobs", 0, "actions", dict(id="a1", local_command="false")),
+        append("jobs", 0, "actions", dict(id="a1", command="false")),
         "jobs.0: Value error, actions.1.id: duplicate action id 'a1'",
     ),
     InvalidCase(
-        "local_command missing",
-        del_key("jobs", 0, "actions", 0, "local_command"),
-        "jobs.0.actions.0.local_command: Field required",
+        "command missing",
+        del_key("jobs", 0, "actions", 0, "command"),
+        "jobs.0.actions.0.command: Field required",
     ),
 ]
 

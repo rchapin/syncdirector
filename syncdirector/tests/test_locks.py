@@ -113,7 +113,7 @@ class JobLocksTest(unittest.TestCase):
                     dict(
                         id=self.job_id,
                         locks=locks,
-                        actions=[dict(id="a1", local_command="true")],
+                        actions=[dict(id="a1", command="true")],
                     )
                 ],
             ),

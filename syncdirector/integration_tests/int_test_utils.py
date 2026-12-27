@@ -62,8 +62,8 @@ def lock(path: str, host: Optional[str] = None, **kwargs) -> Dict[str, Any]:
     return retval
 
 
-def action(action_id: str, local_command: str) -> Dict[str, Any]:
-    return dict(id=action_id, local_command=local_command)
+def action(action_id: str, command: str) -> Dict[str, Any]:
+    return dict(id=action_id, command=command)
 
 
 def job(job_id: str, locks: List[Dict[str, Any]], actions: List[Dict[str, Any]]) -> Dict[str, Any]:
