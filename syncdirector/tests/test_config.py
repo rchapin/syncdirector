@@ -140,8 +140,8 @@ INVALID_CASES = [
     ),
     InvalidCase(
         "unknown action key",
-        set_key("jobs", 0, "actions", 0, "command", "x"),
-        "jobs.0.actions.0.command: Extra",
+        set_key("jobs", 0, "actions", 0, "local_command", "x"),
+        "jobs.0.actions.0.local_command: Extra",
     ),
     # instance_id
     InvalidCase("instance_id missing", del_key("instance_id"), "instance_id: Field required"),
