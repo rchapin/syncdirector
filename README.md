@@ -179,6 +179,9 @@ On `SIGHUP` an instance in cron mode runs a tick at once. A tick already in prog
 
 ```sh
 export PID_FILE_DIR=<pid_file_dir> && export INSTANCE_ID=<instance_id>
+```
+
+```sh
 kill -HUP "$(cat "$PID_FILE_DIR/syncdirector-$INSTANCE_ID.pid")"
 ```
 
@@ -238,6 +241,9 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
     ```sh
     export LOCK_HOST=<user>@<lock-host> && export LOCK_PORT=<port> && export LOCK_KEY=<private-key-path> && export LOCK_PATH=<lock-path>
+    ```
+
+    ```sh
     ssh -p "$LOCK_PORT" -i "$LOCK_KEY" "$LOCK_HOST" "cat '$LOCK_PATH'"
     ```
 
@@ -247,6 +253,9 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
     ```sh
     export HOLDER_HOST=<user>@<hostname> && export LOG_FILE=<holder-log-file> && export TOKEN=<token> && export HOLDER_PID=<pid>
+    ```
+
+    ```sh
     ssh "$HOLDER_HOST" "grep -F '$TOKEN' '$LOG_FILE'"
     ssh "$HOLDER_HOST" "ps -o pid=,lstart=,args= -p '$HOLDER_PID'"
     ```
@@ -263,6 +272,9 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
     ```sh
     export PGID=<pgid>
+    ```
+
+    ```sh
     ssh "$HOLDER_HOST" "pgrep -a -g '$PGID'"
     ```
 
@@ -329,6 +341,9 @@ In my case, I have an instance of Nexus running in my network with a `~/.pypirc`
 
 ```bash
 export NEXUS_CERT=<path-to-nexus-cert> && export REPOSITORY=<pypi-dev|pypi-release>
+```
+
+```bash
 twine upload --cert "$NEXUS_CERT" --verbose --repository "$REPOSITORY" dist/*
 ```
 
@@ -339,12 +354,18 @@ To try a build on other hosts before it is published:
 1. Build the wheel as in [Building a Distribution](#building-a-distribution), and copy it to the test host.
     ```bash
     export TEST_HOST=<test-host>
+    ```
+
+    ```bash
     scp dist/syncdirector-*.whl "$TEST_HOST:/tmp/"
     ```
 
 1. On the test host, install it into a virtual environment, with the Python version that `pyproject.toml`'s `requires-python` names.
     ```bash
     export PYTHON=<path-to-python> && export VENV_DIR=<venv-dir>
+    ```
+
+    ```bash
     "$PYTHON" -m venv "$VENV_DIR"
     "$VENV_DIR/bin/pip" install /tmp/syncdirector-*.whl
     ```
@@ -352,11 +373,20 @@ To try a build on other hosts before it is published:
 1. Write a config and prepare SSH access to each lock host, as in [Installing](#installing). The user that runs `syncdirector` must be able to write `pid_file_dir`.
 
 1. Run a dry-run first, then a run-once, as that user (see [Dry-run](#dry-run) and [Run-once](#run-once)).
-    ```bash
-    export VENV_DIR=<venv-dir> && export SYNCDIRECTOR_CONFIG=<config-path>
-    SYNCDIRECTOR_DRYRUN=1 "$VENV_DIR/bin/syncdirector"
-    SYNCDIRECTOR_RUNONCE=1 "$VENV_DIR/bin/syncdirector"
-    ```
+    1. Export the following env vars
+        ```bash
+        export VENV_DIR=<venv-dir> && export SYNCDIRECTOR_CONFIG=<config-path>
+        ```
+
+    1. Run `syncdirector` in `DRYRUN` mode
+        ```bash
+        SYNCDIRECTOR_DRYRUN=1 "$VENV_DIR/bin/syncdirector"
+        ```
+
+    1. Run `syncdirector` in `RUNONCE` mode which will run the job and execute all of the commands now.
+        ```bash
+        SYNCDIRECTOR_RUNONCE=1 "$VENV_DIR/bin/syncdirector"
+        ```
 
 1. To run it on its cron schedule, run `"$VENV_DIR/bin/syncdirector"` with neither variable set, or under a service manager set up as in [Running under a service manager](#running-under-a-service-manager).
 
