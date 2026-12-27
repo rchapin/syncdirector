@@ -96,7 +96,7 @@ class RemoteJobLocksTest(RemoteLockITBase):
         return 0 if value is None else value
 
     def attempts(self, op: str, result: str) -> float:
-        return self.metric("syncdirector_lock_attempts_total", op=op, result=result)
+        return self.metric("syncdirector_lock_attempts_total", operation=op, result=result)
 
     def lock_exists(self) -> bool:
         return self.container_shell(ContainerType.REMOTE, f"[ -e {LOCK_PATH} ]")[0] == 0

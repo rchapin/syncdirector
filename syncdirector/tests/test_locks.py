@@ -142,7 +142,9 @@ class JobLocksTest(unittest.TestCase):
         return 0 if value is None else value
 
     def attempts(self, path: str, op: Operation, result: str) -> float:
-        return self.metric("syncdirector_lock_attempts_total", path, op=op.value, result=result)
+        return self.metric(
+            "syncdirector_lock_attempts_total", path, operation=op.value, result=result
+        )
 
     def read(self, path: str) -> str:
         with open(path) as fh:

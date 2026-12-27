@@ -156,10 +156,12 @@ class JobLocks:
                 state.release_done = True
         finally:
             state.in_progress = None
-        metrics.LOCK_ATTEMPTS.labels(**self.labels(state), op=op.value, result=result.result).inc()
+        metrics.LOCK_ATTEMPTS.labels(
+            **self.labels(state), operation=op.value, result=result.result
+        ).inc()
         if result.error is not None:
             self.lock_logger(state).warning(
-                "lock attempt error", op=op.value, result=result.result, error=result.error
+                "lock attempt error", operation=op.value, result=result.result, error=result.error
             )
         return result
 

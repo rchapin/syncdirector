@@ -58,7 +58,7 @@ LOCK_WAIT = Histogram(
 LOCK_ATTEMPTS = Counter(
     f"{PREFIX}_lock_attempts_total",
     "Acquire and release attempts, by result",
-    labelnames=LOCK_LABELS + ["op", "result"],
+    labelnames=LOCK_LABELS + ["operation", "result"],
 )
 
 LOCK_WAITS_TIMED_OUT = Counter(
