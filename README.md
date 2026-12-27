@@ -4,20 +4,20 @@ Run scheduled jobs that execute arbitrary local commands that coordinate with lo
 
 ## Overview
 
-`syncdirector` runs jobs on a `cron` schedule. A job is a list of locks and a list of actions: it acquires every lock, runs its actions one at a time, and then releases its locks. A lock is a file on the local host or on a remote host reached over SSH, and every instance that names the same lock waits for the others, so jobs on different hosts that touch the same data do not run at the same time (see [Guarantees and limits](#guarantees-and-limits)).
+`syncdirector` runs jobs on a `cron` schedule. A job is a list of locks and a list of actions: it acquires every lock, runs its actions one at a time, and then releases its locks. A lock is a file on the local host or on a remote host reached over SSH, and every instance that names the same lock waits for the others, so jobs on different hosts that touch the same data do not run at the same time (see [Guarantees and limits](https://github.com/rchapin/syncdirector#guarantees-and-limits)).
 
 For example: every night `syncdirector` on `laptop01` backs up its data to `backup01`. Both `laptop01` and `backup01` are in the same physical location. Every week an instance on `backup01` syncs all of its data to `backup-remote`, at another site. Both jobs list the same lock on `backup01`. If the weekly job holds it when the nightly job starts, the nightly job waits, retrying, until the lock is released or its timeout is reached. The nightly job then takes the lock and executes its commands.
 
 - An action is a `command`: a single string run by `bash -c` on the instance host. `rsync`, database dumps, and any other command are all just commands.
-- SSH is used only for remote locks, through [Fabric](https://www.fabfile.org/) and [Paramiko](https://www.paramiko.org/). Lock hosts are reached only with the connection details in the config. See [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host).
+- SSH is used only for remote locks, through [Fabric](https://www.fabfile.org/) and [Paramiko](https://www.paramiko.org/). Lock hosts are reached only with the connection details in the config. See [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host).
 - On a lock host, every lock operation runs under an exclusive `flock`, so checking a lock and taking it happen in one step.
-- `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock. See [Clearing an abandoned lock](#clearing-an-abandoned-lock).
+- `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock. See [Clearing an abandoned lock](https://github.com/rchapin/syncdirector#clearing-an-abandoned-lock).
 
-When using the [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host. See [Running under a service manager](#running-under-a-service-manager).
+When using the [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host. See [Running under a service manager](https://github.com/rchapin/syncdirector#running-under-a-service-manager).
 
 See the annotated [example config file](syncdirector/resources/syncdirector.yaml) for how to configure an instance. Its comments state the config's rules.
 
-Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-rsyncdirector).
+Coming from `rsyncdirector`? See [Migrating from rsyncdirector](https://github.com/rchapin/syncdirector#migrating-from-rsyncdirector).
 
 ## Key Concepts
 
@@ -32,7 +32,7 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 | action | One `command` in a job, run on the instance host. The first failure aborts the rest of the job. |
 | lock | A `path` on a lock host: the local host (`type: local`) or a host in `hosts` (`type: remote`). |
 | lock host | The host where a lock's files live. |
-| lock key | (lock host, `path`): what a lock is known by across instances, and the order locks are acquired in. See [Multiple locks per job](#multiple-locks-per-job). |
+| lock key | (lock host, `path`): what a lock is known by across instances, and the order locks are acquired in. See [Multiple locks per job](https://github.com/rchapin/syncdirector#multiple-locks-per-job). |
 | lock file | The file at `path`. Present while the lock is held, and absent otherwise. |
 | mutex file | The file at `path.mutex`. The `flock` target. It is created by the first lock operation and never removed. |
 | holder | The run whose token is in the lock file. |
@@ -44,7 +44,7 @@ Coming from `rsyncdirector`? See [Migrating from rsyncdirector](#migrating-from-
 
 The config file is YAML. The annotated [config file](syncdirector/resources/syncdirector.yaml) is a complete, representative example. Its comments state each key's default and rules.
 
-The config is validated at start-up, and an invalid config exits non-zero naming each error, e.g. `jobs.0.locks.1.remote.host: Field required`. A mistyped key is an error, not ignored. Some rules cannot be checked from the config alone. A lock path whose parent directory does not exist is detected at the first acquire, and a metrics port in use at start-up. Using the same `address` and `path` in every instance is up to the operator (see [Multiple locks per job](#multiple-locks-per-job)).
+The config is validated at start-up, and an invalid config exits non-zero naming each error, e.g. `jobs.0.locks.1.remote.host: Field required`. A mistyped key is an error, not ignored. Some rules cannot be checked from the config alone. A lock path whose parent directory does not exist is detected at the first acquire, and a metrics port in use at start-up. Using the same `address` and `path` in every instance is up to the operator (see [Multiple locks per job](https://github.com/rchapin/syncdirector#multiple-locks-per-job)).
 
 Everything that changes how a single process runs is set with environment variables:
 
@@ -52,7 +52,7 @@ Everything that changes how a single process runs is set with environment variab
 |---|---|---|
 | `SYNCDIRECTOR_CONFIG` | Path to the config file | Required |
 | `SYNCDIRECTOR_RUNONCE` | `1` runs one tick and exits. `0` runs on the cron schedule | `0` |
-| `SYNCDIRECTOR_DRYRUN` | `1` runs a dry-run (see [Dry-run](#dry-run)). `0` does not | `0` |
+| `SYNCDIRECTOR_DRYRUN` | `1` runs a dry-run (see [Dry-run](https://github.com/rchapin/syncdirector#dry-run)). `0` does not | `0` |
 | `SYNCDIRECTOR_LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, or `ERROR`, in any case | `INFO` |
 
 Any other value, or any other variable starting with `SYNCDIRECTOR_`, exits non-zero naming it, so that a value such as `true` or a misspelled name cannot silently turn a dry-run into a real run.
@@ -106,7 +106,7 @@ If any lock times out, the locks already held are released and the job is skippe
 
 ### Guarantees and limits
 
-Mutual exclusion between `syncdirector` instances holds unless a person removes a lock file while its holder is running, or a lock path breaks the rules in [Don't do this](#dont-do-this). A lock tells other instances to wait. It does not stop anything else from touching the shared data. What a command does beyond its own process group is the operator's responsibility (see [Writing local commands](#writing-local-commands)).
+Mutual exclusion between `syncdirector` instances holds unless a person removes a lock file while its holder is running, or a lock path breaks the rules in [Don't do this](https://github.com/rchapin/syncdirector#dont-do-this). A lock tells other instances to wait. It does not stop anything else from touching the shared data. What a command does beyond its own process group is the operator's responsibility (see [Writing local commands](https://github.com/rchapin/syncdirector#writing-local-commands)).
 
 Every abandoned lock needs a person. The causes include an instance killed with `SIGKILL` or by the OOM killer, a reboot or power loss of the instance host, a second `SIGTERM`, `shutdown_timeout`, a release that gave up, an unknown outcome, and an acquire whose result was lost or that reported `ERROR WRITE`. Until a person clears it, every waiter waits its full `acquire_timeout` and is skipped.
 
@@ -115,7 +115,7 @@ Every abandoned lock needs a person. The causes include an instance killed with 
 - `flock` from util-linux, and a POSIX `sh`. Lock hosts do not need bash.
 - A `sync` that accepts file arguments (GNU coreutils 8.24 or later, or a busybox whose `sync` takes `[FILE]...`), so that acquiring a lock flushes only the lock file and its directory.
 - Reachable over SSH directly from every instance host, at the `hosts` entry's `address` and `port`. `~/.ssh/config` is not read, so a lock host that can only be reached through a jump host or bastion (`ProxyJump`, `ProxyCommand`) is not supported.
-- Prepared for SSH from every instance host that uses it (see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host)).
+- Prepared for SSH from every instance host that uses it (see [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host)).
 - The lock path's parent directory already exists. It is never created, so that a mistyped path is an error rather than a lock no other instance will ever see.
 - Every instance that uses a lock, local or remote, accesses its files as the same unix user: a remote instance as its `hosts` entry's `user`, and a local instance as the user `syncdirector` runs as on the lock host. Every instance must be able to open the mutex file for writing. The lock files are created under the user's default umask, so with a typical umask of `022` a second user cannot write the mutex file and every one of its jobs fails with `ERROR PERM`. With a sticky-bit parent directory only the user who owns a lock file can replace or remove it.
 
@@ -146,7 +146,7 @@ Each action's `command` is run by `bash -c` on the instance host, in its own pro
 
 An action succeeds if and only if its exit code is 0 and its process group is empty once it exits. The log's `action start` line records the action's pgid.
 
-Actions have no timeout. The `syncdirector_action_running_since_seconds` gauge holds the start time of the running action, so that an alert rule can catch one that has run too long (see [Metrics](#metrics)).
+Actions have no timeout. The `syncdirector_action_running_since_seconds` gauge holds the start time of the running action, so that an alert rule can catch one that has run too long (see [Metrics](https://github.com/rchapin/syncdirector#metrics)).
 
 ### Writing local commands
 
@@ -164,7 +164,7 @@ On start-up `syncdirector` takes its pid file (`pid_file_dir/syncdirector-<insta
 
 ### Run-once
 
-With `SYNCDIRECTOR_RUNONCE=1` the instance runs one tick and exits: 0 if every job ended with outcome `succeeded` (see [Metrics](#metrics)), and 1 otherwise, including a job skipped on a lock timeout or one that left a lock.
+With `SYNCDIRECTOR_RUNONCE=1` the instance runs one tick and exits: 0 if every job ended with outcome `succeeded` (see [Metrics](https://github.com/rchapin/syncdirector#metrics)), and 1 otherwise, including a job skipped on a lock timeout or one that left a lock.
 
 ### Dry-run
 
@@ -191,7 +191,7 @@ kill -HUP "$(cat "$PID_FILE_DIR/syncdirector-$INSTANCE_ID.pid")"
 
 1. A lock wait is interrupted, and a running action is killed: its process group gets `TERM`, then `KILL` after `kill_grace` seconds. A job stopped this way ends with outcome `shutdown`. It is not an action failure.
 1. The job releases its locks.
-1. The metrics server keeps serving for `metrics.linger` seconds, so that a scrape can collect the final counts, and the instance exits: 0 in cron mode, and in run-once mode as in [Run-once](#run-once).
+1. The metrics server keeps serving for `metrics.linger` seconds, so that a scrape can collect the final counts, and the instance exits: 0 in cron mode, and in run-once mode as in [Run-once](https://github.com/rchapin/syncdirector#run-once).
 1. If the tick has not ended `shutdown_timeout` seconds after the signal (60 by default), each lock not yet released is logged and counted in `syncdirector_locks_left_total` with reason `shutdown_timeout`, the metrics server lingers, and the instance exits 1. Those locks are abandoned.
 
 A second `SIGTERM` or `SIGINT` means "exit now": the running action's process group is killed with `KILL`, and the instance exits 1 at once, without the linger. Its locks are abandoned.
@@ -280,7 +280,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
     No output means nothing is left in that process group. Then check any host its commands reach (e.g. through `ssh`).
 
-1. Remove the lock file under the mutex, only if it still holds the token from step 1. Someone else may have cleared the lock, and another instance taken it, while you worked through steps 2 and 3. Never remove the mutex file (see [Don't do this](#dont-do-this)). The command takes the mutex the same way the lock scripts do (`flock -n` on a descriptor), so it runs on any lock host `syncdirector` runs on. It never creates the mutex, and does nothing if the mutex is missing or held at that moment. If so, run it again:
+1. Remove the lock file under the mutex, only if it still holds the token from step 1. Someone else may have cleared the lock, and another instance taken it, while you worked through steps 2 and 3. Never remove the mutex file (see [Don't do this](https://github.com/rchapin/syncdirector#dont-do-this)). The command takes the mutex the same way the lock scripts do (`flock -n` on a descriptor), so it runs on any lock host `syncdirector` runs on. It never creates the mutex, and does nothing if the mutex is missing or held at that moment. If so, run it again:
 
     ```sh
     ssh -p "$LOCK_PORT" -i "$LOCK_KEY" "$LOCK_HOST" "sh -c '[ -f \"\$1.mutex\" ] && command exec 9>>\"\$1.mutex\" && flock -n 9 || { echo \"mutex busy or missing: run step 4 again\"; exit 1; }; if grep -qxF \"token=\$2\" \"\$1\"; then rm \"\$1\" && echo removed; else echo \"token changed: start again from step 1\"; fi' sh '$LOCK_PATH' '$TOKEN'"
@@ -290,11 +290,11 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
 `syncdirector` replaces `rsyncdirector`. The differences an existing config and deployment need:
 
-- **Env vars** use the prefix `SYNCDIRECTOR_`: `SYNCDIRECTOR_CONFIG`, `SYNCDIRECTOR_DRYRUN`, `SYNCDIRECTOR_RUNONCE`, and `SYNCDIRECTOR_LOG_LEVEL` (see [Configuration](#configuration)).
+- **Env vars** use the prefix `SYNCDIRECTOR_`: `SYNCDIRECTOR_CONFIG`, `SYNCDIRECTOR_DRYRUN`, `SYNCDIRECTOR_RUNONCE`, and `SYNCDIRECTOR_LOG_LEVEL` (see [Configuration](https://github.com/rchapin/syncdirector#configuration)).
 - **`rsync_id`** becomes `instance_id`.
 - **`blocks_on` and `lock_files`** become `locks`: a job waits for a lock and takes it in one step. Connection details for remote locks move to `hosts`, named from each lock's `host`.
 - **`sync` and `command` actions** become `command`s. A `type: remote` job's `user`, `host`, `port`, and `private_ssh_key` go into the command itself, e.g. `rsync -e 'ssh -p <port> -i <key>' <source> <user>@<host>:<dest>`.
-- **Metric names** use the prefix `syncdirector_` (see [Metrics](#metrics)).
+- **Metric names** use the prefix `syncdirector_` (see [Metrics](https://github.com/rchapin/syncdirector#metrics)).
 - **The pid file** is `syncdirector-<instance_id>.pid`.
 
 ## Installing
@@ -303,7 +303,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 pip install syncdirector
 ```
 
-Then write a config (see [Configuration](#configuration)), prepare SSH access to each lock host (see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host)), and run it under a service manager set up as in [Running under a service manager](#running-under-a-service-manager).
+Then write a config (see [Configuration](https://github.com/rchapin/syncdirector#configuration)), prepare SSH access to each lock host (see [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host)), and run it under a service manager set up as in [Running under a service manager](https://github.com/rchapin/syncdirector#running-under-a-service-manager).
 
 ## Building, Developing, and Testing
 
@@ -351,7 +351,7 @@ twine upload --cert "$NEXUS_CERT" --verbose --repository "$REPOSITORY" dist/*
 
 To try a build on other hosts before it is published:
 
-1. Build the wheel as in [Building a Distribution](#building-a-distribution), and copy it to the test host.
+1. Build the wheel as in [Building a Distribution](https://github.com/rchapin/syncdirector#building-a-distribution), and copy it to the test host.
     ```bash
     export TEST_HOST=<test-host>
     ```
@@ -370,9 +370,9 @@ To try a build on other hosts before it is published:
     "$VENV_DIR/bin/pip" install /tmp/syncdirector-*.whl
     ```
 
-1. Write a config and prepare SSH access to each lock host, as in [Installing](#installing). The user that runs `syncdirector` must be able to write `pid_file_dir`.
+1. Write a config and prepare SSH access to each lock host, as in [Installing](https://github.com/rchapin/syncdirector#installing). The user that runs `syncdirector` must be able to write `pid_file_dir`.
 
-1. Run a dry-run first, then a run-once, as that user (see [Dry-run](#dry-run) and [Run-once](#run-once)).
+1. Run a dry-run first, then a run-once, as that user (see [Dry-run](https://github.com/rchapin/syncdirector#dry-run) and [Run-once](https://github.com/rchapin/syncdirector#run-once)).
     1. Export the following env vars
         ```bash
         export VENV_DIR=<venv-dir> && export SYNCDIRECTOR_CONFIG=<config-path>
@@ -388,7 +388,7 @@ To try a build on other hosts before it is published:
         SYNCDIRECTOR_RUNONCE=1 "$VENV_DIR/bin/syncdirector"
         ```
 
-1. To run it on its cron schedule, run `"$VENV_DIR/bin/syncdirector"` with neither variable set, or under a service manager set up as in [Running under a service manager](#running-under-a-service-manager).
+1. To run it on its cron schedule, run `"$VENV_DIR/bin/syncdirector"` with neither variable set, or under a service manager set up as in [Running under a service manager](https://github.com/rchapin/syncdirector#running-under-a-service-manager).
 
 To install a newer build, repeat the first two steps. `pip install` skips a wheel whose version is already installed, so add `--force-reinstall` to replace a build with the same version.
 
@@ -486,24 +486,24 @@ The colors mean:
 
 ### Process lifecycle
 
-Start-up, scheduling, signals, and shutdown (see [Running](#running)).
+Start-up, scheduling, signals, and shutdown (see [Running](https://github.com/rchapin/syncdirector#running)).
 
 ![Process lifecycle](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/lifecycle.svg)
 
 ### One tick
 
-Every job, in config order, acquires its locks, runs its actions, and releases the locks it acquired (see [Locks](#locks) and [Local commands](#local-commands)).
+Every job, in config order, acquires its locks, runs its actions, and releases the locks it acquired (see [Locks](https://github.com/rchapin/syncdirector#locks) and [Local commands](https://github.com/rchapin/syncdirector#local-commands)).
 
 ![One tick](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/run.svg)
 
 ### Lock scripts
 
-What `acquire` and `release` do on the lock host, under the lock's mutex (see [Acquire](#acquire) and [Release](#release)).
+What `acquire` and `release` do on the lock host, under the lock's mutex (see [Acquire](https://github.com/rchapin/syncdirector#acquire) and [Release](https://github.com/rchapin/syncdirector#release)).
 
 ![Lock scripts](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/lock.svg)
 
 ### Coordination across hosts
 
-The example from the [Overview](#overview): two instances on different hosts that list the same lock on `backup01`.
+The example from the [Overview](https://github.com/rchapin/syncdirector#overview): two instances on different hosts that list the same lock on `backup01`.
 
 ![Coordination across hosts](https://raw.githubusercontent.com/rchapin/syncdirector/main/syncdirector/resources/diagrams/coordination.svg)
