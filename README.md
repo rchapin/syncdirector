@@ -415,7 +415,10 @@ Once that is installed, run `./run-tests.sh --dev-setup` to create a development
 
 ### Building a Distribution
 
+Remove `build` and `dist` first: setuptools does not remove a file deleted from the source from `build`, so a distribution built over an old one still ships it.
+
 ```bash
+rm -rf build dist
 python -m build
 twine check dist/*
 ```
@@ -439,9 +442,39 @@ twine check dist/*
 In my case, I have an instance of Nexus running in my network with a `~/.pypirc` file configured for it and publish the artifacts there with the following command:
 
 ```bash
-export NEXUS_CERT=<path-to-nexus-cert> && export REPOSITORY=<pypi-dev|pypi-release> && export VERSION=<version>
-twine upload --cert "$NEXUS_CERT" --verbose --repository "$REPOSITORY" "dist/syncdirector-$VERSION.tar.gz"
+export NEXUS_CERT=<path-to-nexus-cert> && export REPOSITORY=<pypi-dev|pypi-release>
+twine upload --cert "$NEXUS_CERT" --verbose --repository "$REPOSITORY" dist/*
 ```
+
+### Installing a Test Build
+
+To try a build on other hosts before it is published:
+
+1. Build the wheel as in [Building a Distribution](#building-a-distribution), and copy it to the test host.
+    ```bash
+    export TEST_HOST=<test-host>
+    scp dist/syncdirector-*.whl "$TEST_HOST:/tmp/"
+    ```
+
+1. On the test host, install it into a virtual environment, with the Python version that `pyproject.toml`'s `requires-python` names.
+    ```bash
+    export PYTHON=<path-to-python> && export VENV_DIR=<venv-dir>
+    "$PYTHON" -m venv "$VENV_DIR"
+    "$VENV_DIR/bin/pip" install /tmp/syncdirector-*.whl
+    ```
+
+1. Write a config and prepare SSH access to each lock host, as in [Installing](#installing). The user that runs `syncdirector` must be able to write `pid_file_dir`.
+
+1. Run a dry-run first, then a run-once, as that user (see [Dry-run](#dry-run) and [Run-once](#run-once)).
+    ```bash
+    export VENV_DIR=<venv-dir> && export SYNCDIRECTOR_CONFIG=<config-path>
+    SYNCDIRECTOR_DRYRUN=1 "$VENV_DIR/bin/syncdirector"
+    SYNCDIRECTOR_RUNONCE=1 "$VENV_DIR/bin/syncdirector"
+    ```
+
+1. To run it on its cron schedule, run `"$VENV_DIR/bin/syncdirector"` with neither variable set, or under a `systemd` unit set up as in [systemd](#systemd).
+
+To install a newer build, repeat the first two steps. `pip install` skips a wheel whose version is already installed, so add `--force-reinstall` to replace a build with the same version.
 
 ### Running the Tests
 
