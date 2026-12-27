@@ -211,9 +211,9 @@ A second `SIGTERM` or `SIGINT` means "exit now": the running action's process gr
 A service manager that runs `syncdirector` must, when it stops it:
 
 - Send `SIGTERM` only to `syncdirector`'s main process, so that `syncdirector` controls the order of shutdown. Signalling every process at once would also signal the commands `syncdirector` is about to kill in order. Killing everything that is left once the stop timeout has passed is fine, and also catches processes that left a command's process group.
-- Wait longer than `shutdown_timeout` plus `metrics.linger` before killing it, so that it is not killed while it lingers: more than 90 seconds with the defaults.
+- Wait longer than `shutdown_timeout` plus `metrics.linger` before killing it, so that it is not killed while it lingers: more than 60 seconds with the defaults.
 
-Under `systemd` these are `KillMode=mixed` and a `TimeoutStopSec` such as `120s`. The unit that [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) installs sets both.
+Under `systemd` these are `KillMode=mixed` and a `TimeoutStopSec` such as `90s`. The unit that [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) installs sets both.
 
 ## Metrics
 
@@ -234,7 +234,7 @@ A metric records that something happened; which ones raise alarms is decided by 
 | `locks_left_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A lock is left for a person. `reason` is `unknown_outcome` or `shutdown_timeout` |
 | `ticks_skipped_total` | counter | `reason` | A tick is skipped. `reason` is `in_progress` |
 
-The outcomes that need a person mostly happen during a shutdown, and the linger gives a scrape the chance to collect them; a scrape can still miss them, so these metrics are best effort and the log lines are the durable record. Start-up failures have no metric, since the instance exits before the metrics server is serving. Two rules catch an instance stopping however it stopped, including `SIGKILL` and the OOM killer:
+The outcomes that need a person mostly happen during a shutdown, and a `metrics.linger` of at least the scrape interval gives a scrape the chance to collect them; a scrape can still miss them, so these metrics are best effort and the log lines are the durable record. Start-up failures have no metric, since the instance exits before the metrics server is serving. Two rules catch an instance stopping however it stopped, including `SIGKILL` and the OOM killer:
 
 - `changes(process_start_time_seconds[1h]) > 0`, for a restart.
 - `up == 0`, for an instance that has not come back.

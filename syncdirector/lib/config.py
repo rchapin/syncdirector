@@ -98,7 +98,7 @@ class _Model(BaseModel):
 class MetricsConfig(_Model):
     addr: str = "0.0.0.0"
     port: Port = 9090
-    linger: Annotated[int, Field(ge=0)] = 30
+    linger: Annotated[int, Field(ge=0)] = 0
 
 
 def check_host_name(v: str) -> str:

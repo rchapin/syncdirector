@@ -375,10 +375,11 @@ class ConfigTest(unittest.TestCase):
     def test_valid_config_and_defaults(self):
         actual = self.validate(base_config())
         self.assertEqual("/etc/syncdirector", actual.pid_file_dir)
+        self.assertEqual(60, actual.shutdown_timeout)
         self.assertEqual(10, actual.kill_grace)
         self.assertEqual("0.0.0.0", actual.metrics.addr)
         self.assertEqual(9090, actual.metrics.port)
-        self.assertEqual(30, actual.metrics.linger)
+        self.assertEqual(0, actual.metrics.linger)
         self.assertEqual(22, actual.hosts["backup01"].port)
         self.assertIsInstance(actual.jobs[0].locks[0], RemoteLock)
         self.assertIsInstance(actual.jobs[0].locks[1], LocalLock)
