@@ -13,7 +13,7 @@ For example: every night `syncdirector` on `laptop01` backs up its data to `back
 - On a lock host, every lock operation runs under an exclusive `flock`, so checking a lock and taking it happen in one step.
 - `syncdirector` never removes another run's lock. A lock left behind, for example by a crashed instance, waits for a person to sort out the abandoned lock; see [Clearing an abandoned lock](#clearing-an-abandoned-lock).
 
-When using the `syncdirector_deploy` companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host; see [systemd](#systemd).
+When using the [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) companion program to install `syncdirector` it will run as a `systemd` service via a template unit file, so that several instances can run on one host; see [Running under a service manager](#running-under-a-service-manager).
 
 See the annotated [example config file](syncdirector/resources/syncdirector.yaml) for how to configure an instance. Its comments state the config's rules.
 
@@ -108,7 +108,7 @@ If any lock times out, the locks already held are released and the job is skippe
 
 Mutual exclusion between `syncdirector` instances holds unless a person removes a lock file while its holder is running, or a lock path breaks the rules in [Don't do this](#dont-do-this). A lock tells other instances to wait; it does not stop anything else from touching the shared data. What a command does beyond its own process group is the operator's (see [Writing local commands](#writing-local-commands)).
 
-Every abandoned lock needs a person. The causes include an instance killed with `SIGKILL` or by the OOM killer, a reboot or power loss of the instance host, a second `SIGTERM`, the shutdown timeout, a release that gave up, an unknown outcome, and an acquire whose result was lost or that reported `ERROR WRITE`. Until a person clears it, every waiter waits its full `acquire_timeout` and is skipped.
+Every abandoned lock needs a person. The causes include an instance killed with `SIGKILL` or by the OOM killer, a reboot or power loss of the instance host, a second `SIGTERM`, `shutdown_timeout`, a release that gave up, an unknown outcome, and an acquire whose result was lost or that reported `ERROR WRITE`. Until a person clears it, every waiter waits its full `acquire_timeout` and is skipped.
 
 ## Lock host requirements
 
@@ -171,7 +171,7 @@ Actions have no timeout. The `syncdirector_action_running_since_seconds` gauge h
 
 ## Running
 
-On start-up `syncdirector` takes its pid file, `pid_file_dir/syncdirector-<instance_id>.pid`; starts the metrics server; and starts the scheduler. It exits non-zero if another instance with the same `instance_id` is running on the host, or if its metrics port is already in use. A pid file left by an instance that crashed does not stop the next start. Logs are JSON lines on stdout; under `systemd`, read them with `journalctl -u <unit>`.
+On start-up `syncdirector` takes its pid file, `pid_file_dir/syncdirector-<instance_id>.pid`; starts the metrics server; and starts the scheduler. It exits non-zero if another instance with the same `instance_id` is running on the host, or if its metrics port is already in use. A pid file left by an instance that crashed does not stop the next start. Logs are JSON lines on stdout.
 
 ### Run-once
 
@@ -200,18 +200,20 @@ kill -HUP "$(cat "$PID_FILE_DIR/syncdirector-$INSTANCE_ID.pid")"
 1. A lock wait is interrupted, and a running action is killed: its process group gets `TERM`, then `KILL` after `kill_grace` seconds. A job stopped this way ends with outcome `shutdown`; it is not an action failure.
 1. The job releases its locks.
 1. The metrics server keeps serving for `metrics.linger` seconds, so that a scrape can collect the final counts, and the instance exits: 0 in cron mode, and in run-once mode as in [Run-once](#run-once).
-1. If the tick has not ended 60 seconds after the signal (the shutdown timeout), each lock not yet released is logged and counted in `syncdirector_locks_left_total` with reason `shutdown_timeout`, the metrics server lingers, and the instance exits 1. Those locks are abandoned.
+1. If the tick has not ended `shutdown_timeout` seconds after the signal (60 by default), each lock not yet released is logged and counted in `syncdirector_locks_left_total` with reason `shutdown_timeout`, the metrics server lingers, and the instance exits 1. Those locks are abandoned.
 
 A second `SIGTERM` or `SIGINT` means "exit now": the running action's process group is killed with `KILL`, and the instance exits 1 at once, without the linger. Its locks are abandoned.
 
-`kill_grace` may be at most half of the shutdown timeout, so that a job has some time left to release its locks after the kill. A slow lock host can take longer: one remote attempt can take four `connect_timeout`s and a `lock_operation_timeout`. A `release_wait_time` close to the shutdown timeout leaves one release attempt per lock during a shutdown.
+`kill_grace` may be at most half of `shutdown_timeout`, so that a job has some time left to release its locks after the kill. A slow lock host can take longer: one remote attempt can take four `connect_timeout`s and a `lock_operation_timeout`. A `release_wait_time` close to `shutdown_timeout` leaves one release attempt per lock during a shutdown.
 
-### systemd
+### Running under a service manager
 
-`syncdirector` runs as a `systemd` template unit, one instance per config. The unit sets:
+A service manager that runs `syncdirector` must, when it stops it:
 
-- `KillMode=mixed`: `systemd` sends `SIGTERM` only to `syncdirector`'s main process, so `syncdirector` controls the order of shutdown. With the default `control-group`, every process in the cgroup would get `SIGTERM` at once, including the commands `syncdirector` is about to kill in order. At `TimeoutStopSec` `systemd` sends `SIGKILL` to everything left in the cgroup, which also catches processes that left a command's process group.
-- `TimeoutStopSec` above the shutdown timeout plus `metrics.linger`, so that `systemd` does not kill `syncdirector` while it lingers: `120s` with the defaults.
+- Send `SIGTERM` only to `syncdirector`'s main process, so that `syncdirector` controls the order of shutdown. Signalling every process at once would also signal the commands `syncdirector` is about to kill in order. Killing everything that is left once the stop timeout has passed is fine, and also catches processes that left a command's process group.
+- Wait longer than `shutdown_timeout` plus `metrics.linger` before killing it, so that it is not killed while it lingers: more than 90 seconds with the defaults.
+
+Under `systemd` these are `KillMode=mixed` and a `TimeoutStopSec` such as `120s`. The unit that [`syncdirector_deploy`](https://github.com/rchapin/syncdirector_deploy) installs sets both.
 
 ## Metrics
 
@@ -252,22 +254,21 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 
     Use the `address`, `user`, `port`, and `private_ssh_key` of the lock host's `hosts` entry, so that the commands reach the same host as `syncdirector`; `user` must be that entry's user or root.
 
-1. Check that the run holding the lock has ended. On `hostname`, find the token in the holder instance's log, and look at the holder instance's process:
+1. Check that the run holding the lock has ended. On `hostname`, find the token in the holder instance's log, and look at the process with the lock file's `pid`. `LOG_FILE` is wherever the holder instance's stdout is written:
 
     ```sh
-    export HOLDER_HOST=<user>@<hostname> && export UNIT=<holder-systemd-unit> && export TOKEN=<token> && export HOLDER_PID=<pid>
-    ssh "$HOLDER_HOST" "journalctl -u '$UNIT' | grep -F '$TOKEN'"
-    ssh "$HOLDER_HOST" "systemctl show -p ActiveEnterTimestamp '$UNIT'; ps -o pid=,lstart=,args= -p '$HOLDER_PID'"
+    export HOLDER_HOST=<user>@<hostname> && export LOG_FILE=<holder-log-file> && export TOKEN=<token> && export HOLDER_PID=<pid>
+    ssh "$HOLDER_HOST" "grep -F '$TOKEN' '$LOG_FILE'"
+    ssh "$HOLDER_HOST" "ps -o pid=,lstart=,args= -p '$HOLDER_PID'"
     ```
 
     The run has ended if any of these holds:
 
     - The log has a `job end` or `release gave up` line for the token.
     - The holder instance is stopped.
-    - The unit's `ActiveEnterTimestamp` is later than the lock file's `acquired_at`: a run cannot outlive its process.
-    - No process with the lock file's `pid` is running, or the one running started after `acquired_at`.
+    - No process with the lock file's `pid` is running, or the one running started after `acquired_at`: a run cannot outlive its process.
 
-    The last two do not need the log, which may have been rotated out.
+    The last does not need the log, which may have been rotated out.
 
 1. Check that none of the job's commands are still running. The log's `action start` lines for the token give each action's pgid:
 
@@ -301,7 +302,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 pip install syncdirector
 ```
 
-Then write a config (see [Configuration](#configuration)), prepare SSH access to each lock host (see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host)), and run it under a `systemd` unit set up as in [systemd](#systemd).
+Then write a config (see [Configuration](#configuration)), prepare SSH access to each lock host (see [Preparing SSH access to a lock host](#preparing-ssh-access-to-a-lock-host)), and run it under a service manager set up as in [Running under a service manager](#running-under-a-service-manager).
 
 ## Building, Developing, and Testing
 
@@ -368,7 +369,7 @@ To try a build on other hosts before it is published:
     SYNCDIRECTOR_RUNONCE=1 "$VENV_DIR/bin/syncdirector"
     ```
 
-1. To run it on its cron schedule, run `"$VENV_DIR/bin/syncdirector"` with neither variable set, or under a `systemd` unit set up as in [systemd](#systemd).
+1. To run it on its cron schedule, run `"$VENV_DIR/bin/syncdirector"` with neither variable set, or under a service manager set up as in [Running under a service manager](#running-under-a-service-manager).
 
 To install a newer build, repeat the first two steps. `pip install` skips a wheel whose version is already installed, so add `--force-reinstall` to replace a build with the same version.
 

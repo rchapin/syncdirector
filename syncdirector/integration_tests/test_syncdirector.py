@@ -28,7 +28,6 @@ from syncdirector.integration_tests.it_base import (
     ExpectedFile,
     RemoteLockITBase,
 )
-from syncdirector.lib.config import SHUTDOWN_TIMEOUT
 from syncdirector.lib.lock_scripts import LockFileContents
 from syncdirector.tests.instance_process import InstanceProcess, free_port, wait_timeout
 
@@ -478,6 +477,7 @@ class ITSyncDirector(RemoteLockITBase):
     def test_shutdown_cap(self):
         port = int(self.test_configs["metrics_scraper_target_port"])
         linger = 5
+        shutdown_timeout = 20
         mutex = f"{self.local_lock_path}.mutex"
         instance = self.start(
             [
@@ -489,6 +489,7 @@ class ITSyncDirector(RemoteLockITBase):
                 )
             ],
             metrics=dict(addr="127.0.0.1", port=port, linger=linger),
+            shutdown_timeout=shutdown_timeout,
         )
         token = instance.wait_for_log("job start")["token"]
         instance.wait_for_log("action start")
@@ -500,7 +501,7 @@ class ITSyncDirector(RemoteLockITBase):
             time.sleep(0.05)
 
         instance.signal(signal.SIGTERM)
-        deadline = time.monotonic() + SHUTDOWN_TIMEOUT + PROCESS_TIMEOUT
+        deadline = time.monotonic() + shutdown_timeout + PROCESS_TIMEOUT
         while not [
             e
             for e in instance.logs()

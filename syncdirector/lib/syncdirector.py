@@ -19,7 +19,6 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from prometheus_client import start_http_server
 
-import syncdirector.lib.config as cfg
 import syncdirector.lib.metrics as metrics
 from syncdirector.lib.actions import ActionRunner, ActionStatus, group_alive
 from syncdirector.lib.config import AppConfig, EnvSettings, JobConfig, Lock
@@ -119,7 +118,7 @@ class SyncDirector:
             mode=self.mode,
             run_once=self.run_once,
             local_host=self.config.local_host,
-            shutdown_timeout=cfg.SHUTDOWN_TIMEOUT,
+            shutdown_timeout=self.config.shutdown_timeout,
             kill_grace=self.config.kill_grace,
             metrics_linger=self.config.metrics.linger,
         )
@@ -144,8 +143,9 @@ class SyncDirector:
             return self.run_once_exit_code()
 
         shutdown_at = time.monotonic()
-        self.logger.info("shutting down", shutdown_timeout=cfg.SHUTDOWN_TIMEOUT)
-        while self.tick_lock.locked() and time.monotonic() - shutdown_at < cfg.SHUTDOWN_TIMEOUT:
+        shutdown_timeout = self.config.shutdown_timeout
+        self.logger.info("shutting down", shutdown_timeout=shutdown_timeout)
+        while self.tick_lock.locked() and time.monotonic() - shutdown_at < shutdown_timeout:
             if self.tick_requested:
                 self.tick_requested = False
                 self.logger.info("SIGHUP ignored during shutdown")

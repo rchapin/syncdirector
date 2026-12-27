@@ -173,11 +173,16 @@ INVALID_CASES = [
     InvalidCase(
         "cron_schedule bad minute", set_key("cron_schedule", "61 * * * *"), "cron_schedule: Value"
     ),
+    # shutdown_timeout
+    InvalidCase("shutdown_timeout zero", set_key("shutdown_timeout", 0), "shutdown_timeout: Input"),
+    InvalidCase(
+        "shutdown_timeout string", set_key("shutdown_timeout", "60"), "shutdown_timeout: Input"
+    ),
     # kill_grace
     InvalidCase(
-        "kill_grace over half of shutdown_timeout",
-        set_key("kill_grace", config.SHUTDOWN_TIMEOUT // 2 + 1),
-        "kill_grace: Value error, must be at most half of shutdown_timeout",
+        "kill_grace over half of the default shutdown_timeout",
+        set_key("kill_grace", 31),
+        "kill_grace: must be at most half of shutdown_timeout (60s)",
     ),
     InvalidCase("kill_grace zero", set_key("kill_grace", 0), "kill_grace: Input"),
     InvalidCase("kill_grace string", set_key("kill_grace", "10"), "kill_grace: Input"),
@@ -396,10 +401,12 @@ class ConfigTest(unittest.TestCase):
         c = base_config()
         c["kill_grace"] = 30
         self.assertEqual(30, self.validate(c).kill_grace)
-        with mock.patch.object(config, "SHUTDOWN_TIMEOUT", 20):
-            with self.assertRaises(ConfigError) as cm:
-                self.validate(c)
-            self.assertIn("kill_grace", str(cm.exception))
+        c["shutdown_timeout"] = 59
+        with self.assertRaises(ConfigError) as cm:
+            self.validate(c)
+        self.assertIn(
+            "kill_grace: must be at most half of shutdown_timeout (59s)", str(cm.exception)
+        )
 
     def test_lock_keys(self):
         c = base_config()

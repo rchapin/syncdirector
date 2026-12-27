@@ -26,6 +26,13 @@ cron_schedule: "0 2 * * *"
 # Optional; default /etc/syncdirector. Holds syncdirector-<instance_id>.pid.
 pid_file_dir: /etc/syncdirector
 
+# Optional; default 60. Seconds from the first SIGTERM or SIGINT until the
+# instance gives up on the running tick, leaves its unreleased locks, and exits
+# 1 (see "Shutdown"). A service manager must wait longer than this plus
+# metrics.linger before killing the instance (see "Running under a service
+# manager").
+shutdown_timeout: 60
+
 # Optional; default 10. Seconds between TERM and KILL when killing an action's
 # process group. At most half of shutdown_timeout (see "Shutdown").
 kill_grace: 10

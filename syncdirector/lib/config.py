@@ -33,9 +33,6 @@ LOG_LEVEL_ENV_VAR_KEY = f"{ENV_VAR_PREFIX}_LOG_LEVEL"
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
-# Internal constant, overridden by tests. kill_grace is validated against it.
-SHUTDOWN_TIMEOUT = 60
-
 
 class ConfigError(Exception):
     """
@@ -194,6 +191,7 @@ class AppConfig(_Model):
     local_host: str
     cron_schedule: str
     pid_file_dir: str = "/etc/syncdirector"
+    shutdown_timeout: Seconds = 60
     kill_grace: Seconds = 10
     metrics: MetricsConfig = Field(default_factory=MetricsConfig)
     hosts: Dict[str, HostConfig] = Field(default_factory=dict)
@@ -210,13 +208,14 @@ class AppConfig(_Model):
             raise ValueError(f"invalid crontab expression {v!r}: {e}") from e
         return v
 
-    @field_validator("kill_grace")
-    @classmethod
-    def kill_grace_is_capped(cls, v: int) -> int:
+    @model_validator(mode="after")
+    def kill_grace_is_capped(self) -> "AppConfig":
         # Leaves the job time to release its locks after KILL and before the shutdown cap.
-        if v * 2 > SHUTDOWN_TIMEOUT:
-            raise ValueError(f"must be at most half of shutdown_timeout ({SHUTDOWN_TIMEOUT}s)")
-        return v
+        if self.kill_grace * 2 > self.shutdown_timeout:
+            raise ValueError(
+                f"kill_grace: must be at most half of shutdown_timeout ({self.shutdown_timeout}s)"
+            )
+        return self
 
     @field_validator("local_host")
     @classmethod
