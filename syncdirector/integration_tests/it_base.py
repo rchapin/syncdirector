@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Callable, List, Set, Tuple
 
 import paramiko
-import psutil
 
 from syncdirector.integration_tests.int_test_utils import (
     CONTAINER_SSH_PORT,
@@ -26,6 +25,7 @@ from syncdirector.integration_tests.metrics_scraper import MetricsScraper, Metri
 from syncdirector.lib import logging
 from syncdirector.lib.config import HostConfig
 from syncdirector.lib.lock_runner import RemoteRunner
+from syncdirector.tests.instance_process import free_port
 
 DOCKER_SSH_WAIT_TIME = 1
 
@@ -124,8 +124,8 @@ class ITBase(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
             os.makedirs(d, exist_ok=True)
 
-        # Ensure that there isn't a dangling test process already listening on that port
-        self.kill_process_listening_on_port(int(self.test_configs["metrics_scraper_target_port"]))
+        # A free port for each test, as a fixed one may belong to a real instance on the test host.
+        self.test_configs["metrics_scraper_target_port"] = str(free_port())
 
     def make_instance_home(self) -> str:
         """
@@ -137,37 +137,6 @@ class ITBase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home_dir, ignore_errors=True)
         IntegrationTestUtils.write_known_hosts(self.test_configs, home_dir)
         return home_dir
-
-    def kill_process_listening_on_port(self, port: int) -> None:
-        found_process = False
-        for conn in psutil.net_connections(kind="inet"):
-            if conn.laddr and conn.laddr.port == port:
-                pid = conn.pid
-                if pid:
-                    found_process = True
-                    try:
-                        process = psutil.Process(pid)
-                        self.logger.info(
-                            "Terminating existing process listing on the given port",
-                            process_name=process.name(),
-                            pid=pid,
-                            port=port,
-                        )
-                        process.kill()
-                        process.wait(timeout=3)
-                        self.logger.info("process terminated", process_name=process.name(), pid=pid)
-                    except psutil.NoSuchProcess as e:
-                        self.logger.info("process is no longer extant", pid=pid, error=e)
-                        return None
-                    except Exception as e:
-                        self.fail(
-                            f"error terminating process; process.name={process.name()}, pid={pid}, port={port}"
-                        )
-                else:
-                    break
-
-        if not found_process:
-            self.logger.info("no process found listening on port", port=port)
 
     GetFileSize = Callable[[ExpectedFile], Tuple[bool, int]]
     ListSubDirs = Callable[[str], List[str]]
