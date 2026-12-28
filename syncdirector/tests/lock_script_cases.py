@@ -90,6 +90,11 @@ class LockScriptCases(MixinBase):
         self.assertEqual(0, rc, f"cannot read {path}")
         return out
 
+    def mode(self, path: str) -> str:
+        rc, out = self.shell(f"stat -c %a {q(path)}")
+        self.assertEqual(0, rc, f"cannot stat {path}")
+        return out.strip()
+
     def write(self, path: str, text: str) -> None:
         self.assertEqual(0, self.shell(f"printf '%s\\n' {q(text)} > {q(path)}")[0])
 
@@ -109,6 +114,15 @@ class LockScriptCases(MixinBase):
         self.assertEqual(C1 + "\n", self.read(self.lock))
         self.assertTrue(self.exists(self.mutex))
         self.assertFalse(self.exists(f"{self.lock}.tmp"))
+
+    def test_files_group_writable_under_any_caller_umask(self):
+        # A lock shared by the users of a group needs every file group-writable, whatever umask
+        # the caller's login (over SSH, sshd's and PAM's) leaves.
+        argv = acquire_argv(self.lock, "T1", C1)
+        out = self.run_script(["sh", "-c", 'umask 077 && exec "$@"', "sh", *argv])
+        self.assertEqual("ACQUIRED", last_line(out))
+        self.assertEqual("664", self.mode(self.mutex))
+        self.assertEqual("664", self.mode(self.lock))
 
     def test_held(self):
         self.acquire("T2", C2)

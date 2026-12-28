@@ -325,18 +325,20 @@ class RemoteLockITBase(ITBase):
         self.metrics_scraper.shutdown()
         IntegrationTestUtils.stop_docker_containers(self.logger, self.test_configs)
 
-    def host_config(self, container_type: ContainerType, key_path: str | None = None) -> HostConfig:
+    def host_config(
+        self, container_type: ContainerType, key_path: str | None = None, user: str = "root"
+    ) -> HostConfig:
         return HostConfig(
-            user="root",
+            user=user,
             address=self.test_configs[container_type.address_key],
             port=CONTAINER_SSH_PORT,
             private_ssh_key=key_path or self.test_configs["ssh_identity_file"],
         )
 
     def remote_runner(
-        self, container_type: ContainerType, key_path: str | None = None
+        self, container_type: ContainerType, key_path: str | None = None, user: str = "root"
     ) -> RemoteRunner:
-        host = self.host_config(container_type, key_path)
+        host = self.host_config(container_type, key_path, user)
         return RemoteRunner(
             host, paramiko.PKey.from_path(host.private_ssh_key), self.known_hosts_path
         )
