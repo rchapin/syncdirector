@@ -144,6 +144,12 @@ export LOCK_GROUP=<group> && export LOCK_DIR=<lock-path-parent>
 chown root:"$LOCK_GROUP" "$LOCK_DIR" && chmod 2770 "$LOCK_DIR"
 ```
 
+A directory that already holds lock files keeps their modes: files created before `syncdirector` 0.0.2 are writable only by their owner, and every other user gets `ERROR PERM` on those locks. Make them group-writable too. Changing their modes is safe while instances run:
+
+```sh
+find "$LOCK_DIR" -mindepth 1 -maxdepth 1 -type f -exec chgrp "$LOCK_GROUP" {} + -exec chmod g+rw {} +
+```
+
 A user added to the group has it from its next login: a remote instance from its next lock connection, and a local instance from its next start.
 
 ### Preparing SSH access to a lock host
