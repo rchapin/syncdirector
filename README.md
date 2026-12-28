@@ -117,7 +117,7 @@ Every abandoned lock needs a person. The causes include an instance killed with 
 - Reachable over SSH directly from every instance host, at the `hosts` entry's `address` and `port`. `~/.ssh/config` is not read, so a lock host that can only be reached through a jump host or bastion (`ProxyJump`, `ProxyCommand`) is not supported.
 - Prepared for SSH from every instance host that uses it (see [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host)).
 - The lock path's parent directory already exists. It is never created, so that a mistyped path is an error rather than a lock no other instance will ever see.
-- Every instance that uses a lock, local or remote, accesses its files as the same unix user: a remote instance as its `hosts` entry's `user`, and a local instance as the user `syncdirector` runs as on the lock host. Every instance must be able to open the mutex file for writing. The lock files are created under the user's default umask, so with a typical umask of `022` a second user cannot write the mutex file and every one of its jobs fails with `ERROR PERM`. With a sticky-bit parent directory only the user who owns a lock file can replace or remove it.
+- Every user that accesses a lock's files is in the group that owns the lock path's parent directory: each remote instance's `hosts` entry `user`, and the user each local instance runs as on the lock host. Root ignores file permissions and need not be. The directory has the setgid bit, so that every file created in it gets that group, and no sticky bit, under which a user cannot rename the temp file that another user's interrupted acquire left. The lock scripts create the mutex, temp, and lock files group-writable whatever the user's umask. A user outside the group cannot write the mutex file, and every one of its jobs fails with `ERROR PERM`. See [Preparing a lock directory](https://github.com/rchapin/syncdirector#preparing-a-lock-directory).
 
 ### Don't do this
 
@@ -129,6 +129,22 @@ Every abandoned lock needs a person. The causes include an instance killed with 
 - Don't put a symlink at a lock path, or at its `.tmp` or `.mutex` path: the lock scripts follow it and may overwrite its target.
 - Don't run a command, or any part of it, as another user (`sudo`, `su`, `runuser`, setuid programs). `syncdirector` may not be able to signal those processes, so a shutdown may not stop them, and the job leaves its locks for a person. Run `syncdirector` as the user the commands need.
 - Don't run `syncdirector` as PID 1, such as the entry point of a container with no init, or as a child subreaper. Processes an action leaves behind are then reparented to `syncdirector`, which never reaps them, so their zombies keep the action's process group alive and every kill ends with an unknown outcome that leaves the job's locks for a person. In a container, run it under an init (`docker run --init`, or `tini` as the entry point).
+
+### Preparing a lock directory
+
+Do this on each lock host, for the parent directory of each lock path, before the first run that uses it. A lock used by only one user needs only a directory that user can write.
+
+Create the group if it does not exist, and add each non-root user that uses the lock to it. Then give the directory the group, the setgid bit, and no sticky bit:
+
+```sh
+export LOCK_GROUP=<group> && export LOCK_DIR=<lock-path-parent>
+```
+
+```sh
+chown root:"$LOCK_GROUP" "$LOCK_DIR" && chmod 2770 "$LOCK_DIR"
+```
+
+A user added to the group has it from its next login: a remote instance from its next lock connection, and a local instance from its next start.
 
 ### Preparing SSH access to a lock host
 
@@ -247,7 +263,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
     ssh -p "$LOCK_PORT" -i "$LOCK_KEY" "$LOCK_HOST" "cat '$LOCK_PATH'"
     ```
 
-    Use the `address`, `user`, `port`, and `private_ssh_key` of the lock host's `hosts` entry, so that the commands reach the same host as `syncdirector`. `user` must be that entry's user or root.
+    Use the `address`, `user`, `port`, and `private_ssh_key` of the lock host's `hosts` entry, so that the commands reach the same host as `syncdirector`. `user` must be in the lock directory's group, as the entry's user is, or root.
 
 1. Check that the run holding the lock has ended. On `hostname`, find the token in the holder instance's log, and look at the process with the lock file's `pid`. `LOG_FILE` is wherever the holder instance's stdout is written:
 
@@ -303,7 +319,7 @@ If any step cannot be completed (e.g. a host cannot be reached), do not clear th
 pip install syncdirector
 ```
 
-Then write a config (see [Configuration](https://github.com/rchapin/syncdirector#configuration)), prepare SSH access to each lock host (see [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host)), and run it under a service manager set up as in [Running under a service manager](https://github.com/rchapin/syncdirector#running-under-a-service-manager).
+Then write a config (see [Configuration](https://github.com/rchapin/syncdirector#configuration)), prepare SSH access to each lock host (see [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host)) and each lock directory (see [Preparing a lock directory](https://github.com/rchapin/syncdirector#preparing-a-lock-directory)), and run it under a service manager set up as in [Running under a service manager](https://github.com/rchapin/syncdirector#running-under-a-service-manager).
 
 ## Building, Developing, and Testing
 
