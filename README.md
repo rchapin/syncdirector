@@ -338,9 +338,7 @@ Once that is installed, run `./run-tests.sh --dev-setup` to create a development
 Remove `build` and `dist` first: setuptools does not remove a file deleted from the source from `build`, so a distribution built over an old one still ships it.
 
 ```bash
-rm -rf build dist
-python -m build
-twine check dist/*
+rm -rf build dist && python -m build && twine check dist/*
 ```
 
 #### Uploading to PyPi

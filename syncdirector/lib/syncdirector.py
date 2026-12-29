@@ -226,7 +226,15 @@ class SyncDirector:
             )
         scheduler.start()
         self.logger.info("scheduler started", cron_schedule=self.config.cron_schedule)
+        if not self.run_once:
+            self.log_next_run(scheduler)
         return scheduler
+
+    def log_next_run(self, scheduler: BackgroundScheduler) -> None:
+        job = scheduler.get_job(CRON_JOB_ID)
+        if job is None or job.next_run_time is None:
+            return
+        self.logger.info("scheduled for next run", next_run=job.next_run_time.isoformat())
 
     def wait(self, scheduler: BackgroundScheduler) -> None:
         """The main thread's wait loop, until a shutdown or the end of the run-once tick."""
@@ -307,6 +315,10 @@ class SyncDirector:
     def on_job_done(self, event) -> None:
         if event.job_id == RUNONCE_JOB_ID:
             self.tick_ended = True
+        elif self.scheduler is not None and not self.shutdown.is_set():
+            # A SIGHUP tick does not move the cron job's next run, but is logged the same way, so
+            # that every tick's end says when the next one is.
+            self.log_next_run(self.scheduler)
 
     # Tick and job -------------------------------------------------------------
 
