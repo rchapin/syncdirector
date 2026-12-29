@@ -6,6 +6,9 @@
 
 set -u
 trap '' HUP PIPE
+# The lock's files are shared by every user in the lock directory's group, so they are made group
+# writable whatever umask the caller's login (over SSH, sshd's and PAM's) leaves.
+umask 002
 MAGIC='syncdirector-lock 1'
 
 # The first script to use a lock path creates the mutex file, in the exec. Held until the script
