@@ -198,6 +198,14 @@ class SyncDirector:
         return True
 
     def start_metrics(self) -> bool:
+        # A labelled counter has no series until its first inc(), and an alert or increase()
+        # needs the series at 0 to see the first job start or end with an outcome.
+        for job in self.config.jobs:
+            metrics.JOBS_STARTED.labels(instance_id=self.config.instance_id, job_id=job.id)
+            for outcome in JobOutcome:
+                metrics.JOBS.labels(
+                    instance_id=self.config.instance_id, job_id=job.id, outcome=outcome.value
+                )
         addr, port = self.config.metrics.addr, self.config.metrics.port
         try:
             # Binds and listens before it returns.
@@ -355,6 +363,7 @@ class SyncDirector:
         token = str(uuid.uuid4())
         logger = self.logger.bind(job_id=job.id, token=token)
         logger.info("job start", mode=self.mode)
+        metrics.JOBS_STARTED.labels(instance_id=self.config.instance_id, job_id=job.id).inc()
         start = time.monotonic()
         job_locks = JobLocks(
             logger=logger,

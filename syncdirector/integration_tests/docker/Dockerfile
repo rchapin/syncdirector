@@ -1,11 +1,13 @@
+# check=skip=SecretsUsedInArgOrEnv
 # This software is released under the Revised BSD License.
 # See LICENSE for details
 #
 # Copyright (c) 2019-2026, Ryan Chapin, https://www.ryanchapin.com
 # All rights reserved.
 
-FROM alpine:3.23.2
+FROM alpine:3.25.1
 
+# A password for test containers only, so the first line skips the check that flags it.
 ARG root_passwd
 
 RUN apk add --no-cache \
