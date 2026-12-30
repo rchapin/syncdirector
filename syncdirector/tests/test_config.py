@@ -173,6 +173,9 @@ INVALID_CASES = [
     InvalidCase(
         "cron_schedule bad minute", set_key("cron_schedule", "61 * * * *"), "cron_schedule: Value"
     ),
+    # timezone
+    InvalidCase("timezone unknown", set_key("timezone", "Nowhere/Bogus"), "timezone: Value"),
+    InvalidCase("timezone empty", set_key("timezone", ""), "timezone: Value"),
     # shutdown_timeout
     InvalidCase("shutdown_timeout zero", set_key("shutdown_timeout", 0), "shutdown_timeout: Input"),
     InvalidCase(
@@ -439,6 +442,18 @@ class ConfigTest(unittest.TestCase):
                 c["cron_schedule"] = expr
                 trigger = CronTrigger.from_crontab(self.validate(c).cron_schedule, timezone.utc)
                 self.assertEqual(expected, trigger.get_next_fire_time(None, wednesday))
+
+    def test_timezone(self):
+        c = base_config()
+        self.assertIsNone(self.validate(c).tz())
+        # 02:00 in New York, in winter, is 07:00 UTC.
+        c["timezone"] = "America/New_York"
+        actual = self.validate(c)
+        trigger = CronTrigger.from_crontab(actual.cron_schedule, timezone=actual.tz())
+        self.assertEqual(
+            datetime(2026, 12, 24, 7, tzinfo=timezone.utc),
+            trigger.get_next_fire_time(None, datetime(2026, 12, 23, tzinfo=timezone.utc)),
+        )
 
     def test_ipv6_address(self):
         c = base_config()

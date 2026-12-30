@@ -218,8 +218,10 @@ class SyncDirector:
 
     def start_scheduler(self) -> BackgroundScheduler:
         # A tick that fires late still runs, and several missed ticks become one.
+        tz = self.config.tz()
         scheduler = BackgroundScheduler(
-            job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1)
+            timezone=tz,
+            job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1),
         )
         self.scheduler = scheduler
         scheduler.add_listener(self.on_max_instances, events.EVENT_JOB_MAX_INSTANCES)
@@ -229,11 +231,19 @@ class SyncDirector:
         if self.run_once:
             scheduler.add_job(self.tick, id=RUNONCE_JOB_ID)
         else:
+            # The trigger takes the host's zone when it is built without one, whatever the
+            # scheduler's timezone.
             scheduler.add_job(
-                self.tick, CronTrigger.from_crontab(self.config.cron_schedule), id=CRON_JOB_ID
+                self.tick,
+                CronTrigger.from_crontab(self.config.cron_schedule, timezone=tz),
+                id=CRON_JOB_ID,
             )
         scheduler.start()
-        self.logger.info("scheduler started", cron_schedule=self.config.cron_schedule)
+        self.logger.info(
+            "scheduler started",
+            cron_schedule=self.config.cron_schedule,
+            timezone=str(scheduler.timezone),
+        )
         if not self.run_once:
             self.log_next_run(scheduler)
         return scheduler
@@ -319,6 +329,8 @@ class SyncDirector:
         metrics.TICKS_SKIPPED.labels(
             instance_id=self.config.instance_id, reason="in_progress"
         ).inc()
+        if self.scheduler is not None and not self.shutdown.is_set():
+            self.log_next_run(self.scheduler)
 
     def on_job_done(self, event) -> None:
         if event.job_id == RUNONCE_JOB_ID:

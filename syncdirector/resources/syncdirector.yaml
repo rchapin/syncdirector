@@ -23,6 +23,13 @@ local_host: inst01.example.com
 # schedules go in separate instances.
 cron_schedule: "0 2 * * *"
 
+# Optional; default the host's timezone. An IANA name, such as UTC or
+# America/New_York, in which cron_schedule is read. Log timestamps stay in the
+# host's timezone. In a zone with daylight saving, a time skipped when the
+# clocks go forward runs an hour later, and a time repeated when they go back
+# runs once.
+timezone: UTC
+
 # Optional; default /etc/syncdirector. Holds syncdirector-<instance_id>.pid.
 pid_file_dir: /etc/syncdirector
 
