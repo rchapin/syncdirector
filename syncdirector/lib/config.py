@@ -6,11 +6,13 @@
 
 import posixpath
 from dataclasses import dataclass
-from typing import Annotated, Any, Dict, List, Literal, Mapping, Tuple, Union
+from datetime import tzinfo
+from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional, Tuple, Union
 
 import paramiko
 import yaml
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.util import astimezone
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -190,6 +192,7 @@ class AppConfig(_Model):
     instance_id: Id
     local_host: str
     cron_schedule: str
+    timezone: Optional[str] = None
     pid_file_dir: str = "/etc/syncdirector"
     shutdown_timeout: Seconds = 60
     kill_grace: Seconds = 10
@@ -207,6 +210,22 @@ class AppConfig(_Model):
         except ValueError as e:
             raise ValueError(f"invalid crontab expression {v!r}: {e}") from e
         return v
+
+    @field_validator("timezone")
+    @classmethod
+    def timezone_is_valid(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        # Resolved as the scheduler resolves it, so that only names it accepts pass.
+        try:
+            astimezone(v)
+        except Exception as e:
+            raise ValueError(f"unknown timezone {v!r}") from e
+        return v
+
+    def tz(self) -> Optional[tzinfo]:
+        """The schedule's timezone, or None for the host's."""
+        return astimezone(self.timezone) if self.timezone is not None else None
 
     @model_validator(mode="after")
     def kill_grace_is_capped(self) -> "AppConfig":

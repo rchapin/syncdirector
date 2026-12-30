@@ -23,6 +23,12 @@ WAIT_BUCKETS = DURATION_BUCKETS + (86400, 172800, 604800, 1209600)
 
 LOCK_LABELS = ["instance_id", "job_id", "lock_host", "lock_path"]
 
+JOBS_STARTED = Counter(
+    f"{PREFIX}_jobs_started_total",
+    "Jobs started",
+    labelnames=["instance_id", "job_id"],
+)
+
 JOBS = Counter(
     f"{PREFIX}_jobs_total",
     "Jobs ended, by outcome",

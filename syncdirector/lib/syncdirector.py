@@ -198,6 +198,14 @@ class SyncDirector:
         return True
 
     def start_metrics(self) -> bool:
+        # A labelled counter has no series until its first inc(), and an alert or increase()
+        # needs the series at 0 to see the first job start or end with an outcome.
+        for job in self.config.jobs:
+            metrics.JOBS_STARTED.labels(instance_id=self.config.instance_id, job_id=job.id)
+            for outcome in JobOutcome:
+                metrics.JOBS.labels(
+                    instance_id=self.config.instance_id, job_id=job.id, outcome=outcome.value
+                )
         addr, port = self.config.metrics.addr, self.config.metrics.port
         try:
             # Binds and listens before it returns.
@@ -210,8 +218,10 @@ class SyncDirector:
 
     def start_scheduler(self) -> BackgroundScheduler:
         # A tick that fires late still runs, and several missed ticks become one.
+        tz = self.config.tz()
         scheduler = BackgroundScheduler(
-            job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1)
+            timezone=tz,
+            job_defaults=dict(misfire_grace_time=None, coalesce=True, max_instances=1),
         )
         self.scheduler = scheduler
         scheduler.add_listener(self.on_max_instances, events.EVENT_JOB_MAX_INSTANCES)
@@ -221,12 +231,28 @@ class SyncDirector:
         if self.run_once:
             scheduler.add_job(self.tick, id=RUNONCE_JOB_ID)
         else:
+            # The trigger takes the host's zone when it is built without one, whatever the
+            # scheduler's timezone.
             scheduler.add_job(
-                self.tick, CronTrigger.from_crontab(self.config.cron_schedule), id=CRON_JOB_ID
+                self.tick,
+                CronTrigger.from_crontab(self.config.cron_schedule, timezone=tz),
+                id=CRON_JOB_ID,
             )
         scheduler.start()
-        self.logger.info("scheduler started", cron_schedule=self.config.cron_schedule)
+        self.logger.info(
+            "scheduler started",
+            cron_schedule=self.config.cron_schedule,
+            timezone=str(scheduler.timezone),
+        )
+        if not self.run_once:
+            self.log_next_run(scheduler)
         return scheduler
+
+    def log_next_run(self, scheduler: BackgroundScheduler) -> None:
+        job = scheduler.get_job(CRON_JOB_ID)
+        if job is None or job.next_run_time is None:
+            return
+        self.logger.info("scheduled for next run", next_run=job.next_run_time.isoformat())
 
     def wait(self, scheduler: BackgroundScheduler) -> None:
         """The main thread's wait loop, until a shutdown or the end of the run-once tick."""
@@ -303,10 +329,16 @@ class SyncDirector:
         metrics.TICKS_SKIPPED.labels(
             instance_id=self.config.instance_id, reason="in_progress"
         ).inc()
+        if self.scheduler is not None and not self.shutdown.is_set():
+            self.log_next_run(self.scheduler)
 
     def on_job_done(self, event) -> None:
         if event.job_id == RUNONCE_JOB_ID:
             self.tick_ended = True
+        elif self.scheduler is not None and not self.shutdown.is_set():
+            # A SIGHUP tick does not move the cron job's next run, but is logged the same way, so
+            # that every tick's end says when the next one is.
+            self.log_next_run(self.scheduler)
 
     # Tick and job -------------------------------------------------------------
 
@@ -343,6 +375,7 @@ class SyncDirector:
         token = str(uuid.uuid4())
         logger = self.logger.bind(job_id=job.id, token=token)
         logger.info("job start", mode=self.mode)
+        metrics.JOBS_STARTED.labels(instance_id=self.config.instance_id, job_id=job.id).inc()
         start = time.monotonic()
         job_locks = JobLocks(
             logger=logger,

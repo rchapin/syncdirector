@@ -117,7 +117,7 @@ Every abandoned lock needs a person. The causes include an instance killed with 
 - Reachable over SSH directly from every instance host, at the `hosts` entry's `address` and `port`. `~/.ssh/config` is not read, so a lock host that can only be reached through a jump host or bastion (`ProxyJump`, `ProxyCommand`) is not supported.
 - Prepared for SSH from every instance host that uses it (see [Preparing SSH access to a lock host](https://github.com/rchapin/syncdirector#preparing-ssh-access-to-a-lock-host)).
 - The lock path's parent directory already exists. It is never created, so that a mistyped path is an error rather than a lock no other instance will ever see.
-- Every user that accesses a lock's files is in the group that owns the lock path's parent directory: each remote instance's `hosts` entry `user`, and the user each local instance runs as on the lock host. Root ignores file permissions and need not be. The directory has the setgid bit, so that every file created in it gets that group, and no sticky bit, under which a user cannot rename the temp file that another user's interrupted acquire left. The lock scripts create the mutex, temp, and lock files group-writable whatever the user's umask. A user outside the group cannot write the mutex file, and every one of its jobs fails with `ERROR PERM`. See [Preparing a lock directory](https://github.com/rchapin/syncdirector#preparing-a-lock-directory).
+- Every user that accesses a lock's files is in the group that owns the lock path's parent directory: each remote instance's `hosts` entry `user`, and the user each local instance runs as on the lock host. Root ignores file permissions and need not be. The directory has the setgid bit, so that every file created in it gets that group, and no sticky bit, under which a user cannot rename the temp file that another user's interrupted acquire left. The lock scripts create the mutex, temp, and lock files group-writable whatever the user's umask. A user outside the group cannot search the directory, so the lock scripts can neither see the mutex file nor create it, and every one of its jobs fails with `ERROR PERM`. On `ERROR PERM`, check that the `hosts` entry's `user` is the lock user, and that `id` for that user on the lock host lists the directory's group. See [Preparing a lock directory](https://github.com/rchapin/syncdirector#preparing-a-lock-directory).
 
 ### Don't do this
 
@@ -237,6 +237,7 @@ A metric records that something happened. Which ones raise alarms is decided by 
 
 | Metric | Type | Labels | Changes when |
 |---|---|---|---|
+| `jobs_started_total` | counter | `job_id` | Once per job, at `job start` |
 | `jobs_total` | counter | `job_id`, `outcome` | Once per job, at `job end`. `outcome` is `succeeded`, `action_failed`, `lock_timeout`, `acquire_error`, `exception`, `shutdown`, or `lock_left`, which overrides the others |
 | `job_duration_seconds` | histogram | `job_id` | At `job end`, whatever the outcome |
 | `action_failures_total` | counter | `job_id`, `action_id`, `reason` | An action fails. `reason` is `exit_code`, `left_processes`, or `start_error` |
@@ -247,6 +248,8 @@ A metric records that something happened. Which ones raise alarms is decided by 
 | `releases_given_up_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A release gives up. `reason` is `TIMEOUT`, `PERM`, `NOTFILE`, `MUTEXNOTFILE`, or `HOSTKEY` |
 | `locks_left_total` | counter | `job_id`, `lock_host`, `lock_path`, `reason` | A lock is left for a person. `reason` is `unknown_outcome` or `shutdown_timeout` |
 | `ticks_skipped_total` | counter | `reason` | A tick is skipped. `reason` is `in_progress` |
+
+`jobs_started_total` and `jobs_total` have a series at 0 for every configured job, and every outcome, from start-up, so that an alert or `increase()` sees a job's first start or first failure. `jobs_started_total` minus the sum of `jobs_total` by job is the jobs running; one that stays up shows a job that started and never ended, such as a hung action or lock wait. The jobs that ended with an error, by job, are `sum without (outcome) (syncdirector_jobs_total{outcome!~"succeeded|shutdown"})`.
 
 The outcomes that need a person mostly happen during a shutdown, and a `metrics.linger` of at least the scrape interval gives a scrape the chance to collect them. A scrape can still miss them, so these metrics are best effort and the log lines are the durable record. Start-up failures have no metric, since the instance exits before the metrics server is serving. Two rules catch an instance stopping however it stopped, including `SIGKILL` and the OOM killer:
 
@@ -338,9 +341,7 @@ Once that is installed, run `./run-tests.sh --dev-setup` to create a development
 Remove `build` and `dist` first: setuptools does not remove a file deleted from the source from `build`, so a distribution built over an old one still ships it.
 
 ```bash
-rm -rf build dist
-python -m build
-twine check dist/*
+rm -rf build dist && python -m build && twine check dist/*
 ```
 
 #### Uploading to PyPi
